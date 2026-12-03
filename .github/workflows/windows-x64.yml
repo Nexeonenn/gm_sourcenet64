@@ -31,7 +31,24 @@ jobs:
           $common = Join-Path $dependencies 'garrysmod_common'
           New-Item -ItemType Directory -Force $dependencies | Out-Null
           git clone --depth 1 --branch $env:GARRYSMOD_COMMON_BRANCH --recurse-submodules $env:GARRYSMOD_COMMON_REPOSITORY $common
-
+          
+          $header = Join-Path $common 'detouring/minhook/src/trampoline.h'
+          
+          $bytes = [System.IO.File]::ReadAllBytes($header)
+          
+          while (
+              $bytes.Length -ge 3 -and
+              $bytes[0] -eq 0xEF -and
+              $bytes[1] -eq 0xBB -and
+              $bytes[2] -eq 0xBF
+          ) {
+              $bytes = $bytes[3..($bytes.Length - 1)]
+          }
+          
+          [System.IO.File]::WriteAllBytes($header, $bytes)
+          
+          Write-Host "Fixed UTF-8 BOM in trampoline.h"
+          
           $premakeDirectory = Join-Path $dependencies 'windows/premake-core'
           $archive = Join-Path $premakeDirectory 'premake.zip'
           New-Item -ItemType Directory -Force $premakeDirectory | Out-Null
@@ -106,6 +123,22 @@ jobs:
         run: |
           mkdir -p dependencies
           git clone --depth 1 --branch "$GARRYSMOD_COMMON_BRANCH" --recurse-submodules "$GARRYSMOD_COMMON_REPOSITORY" dependencies/garrysmod_common
+          python3 - <<'PY'
+          from pathlib import Path
+          
+          header = Path(
+              "dependencies/garrysmod_common/detouring/minhook/src/trampoline.h"
+          )
+          
+          data = header.read_bytes()
+          
+          while data.startswith(b'\xef\xbb\xbf'):
+              data = data[3:]
+          
+          header.write_bytes(data)
+          
+          print("Fixed UTF-8 BOM in trampoline.h")
+          PY
           mkdir -p dependencies/linux/premake-core
           curl -fsSL "https://github.com/danielga/garrysmod_common/releases/download/premake-build%2F${PREMAKE_VERSION}/premake-${PREMAKE_VERSION}-linux.tar.gz" | tar -xz -C dependencies/linux/premake-core
           chmod +x dependencies/linux/premake-core/premake5
