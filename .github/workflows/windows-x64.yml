@@ -46,10 +46,10 @@ jobs:
           data = header.read_bytes()
           original = len(data)
 
-          while data.startswith(b"\\xef\\xbb\\xbf"):
+          while data.startswith(b"\xef\xbb\xbf"):
               data = data[3:]
 
-          if data.startswith(b"\\xef\\xbb\\xbf"):
+          if data.startswith(b"\xef\xbb\xbf"):
               raise SystemExit("UTF-8 BOM remains in trampoline.h")
 
           header.write_bytes(data)
@@ -153,10 +153,10 @@ jobs:
           data = header.read_bytes()
           original = len(data)
 
-          while data.startswith(b"\\xef\\xbb\\xbf"):
+          while data.startswith(b"\xef\xbb\xbf"):
               data = data[3:]
 
-          if data.startswith(b"\\xef\\xbb\\xbf"):
+          if data.startswith(b"\xef\xbb\xbf"):
               raise SystemExit("UTF-8 BOM remains in trampoline.h")
 
           header.write_bytes(data)
