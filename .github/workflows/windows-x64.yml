@@ -138,7 +138,7 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y build-essential g++-multilib libc6-dev-i386 binutils python3
+          sudo apt-get install -y build-essential g++-multilib libc6-dev-i386 binutils patchelf python3
 
       - name: Fetch build dependencies and sanitize MinHook header
         shell: bash
@@ -178,9 +178,7 @@ jobs:
         run: |
           set -euo pipefail
           make -C projects/linux/gmake -j"$(getconf _NPROCESSORS_ONLN)" config=release_x86
-          make -C projects/linux/gmake -j"$(getconf _NPROCESSORS_ONLN)" config=release_x86_64
-
-      - name: Validate and stage Linux modules
+          make -C projects/linux/gmake -j"$(getconf _NPROCESSORS_ONLN)" config=release      - name: Validate and stage Linux modules
         shell: bash
         run: |
           set -euo pipefail
@@ -197,25 +195,42 @@ jobs:
           for entry in "${outputs[@]}"; do
             IFS=: read -r source name elf_class <<< "$entry"
             test -f "$source" || { echo "Missing build output: $source"; exit 1; }
-            readelf -h "$source" | grep -q "Class:.*$elf_class" || {
+            # Avoid grep -q with pipefail: it can SIGPIPE readelf/nm.
+            readelf -h "$source" | grep "Class:.*$elf_class" >/dev/null || {
               echo "Wrong architecture in $source (expected $elf_class)"
               exit 1
             }
-            nm -D "$source" | grep -q ' gmod13_open$' || {
+            nm -D "$source" | grep ' gmod13_open$' >/dev/null || {
               echo "GMod entry point gmod13_open missing in $source"
               exit 1
             }
             cp "$source" "$release/$name"
           done
 
-          # Server builds must link against the dedicated-server SDK libraries.
-          readelf -d "$release/gmsv_sourcenet_linux32.dll" | grep -q 'libtier0_srv.so'
-          readelf -d "$release/gmsv_sourcenet_linux32.dll" | grep -q 'libvstdlib_srv.so'
-          readelf -d "$release/gmsv_sourcenet_linux64.dll" | grep -q 'libtier0_srv.so'
-          readelf -d "$release/gmsv_sourcenet_linux64.dll" | grep -q 'libvstdlib_srv.so'
+          # GMod dedicated servers ship *_srv.so instead of generic SDK SONAMEs.
+          for server_module in "$release/gmsv_sourcenet_linux32.dll" "$release/gmsv_sourcenet_linux64.dll"; do
+            echo "=== Original dependencies: $server_module ==="
+            readelf -d "$server_module" | grep 'NEEDED' || true
+            if patchelf --print-needed "$server_module" | grep '^libtier0\.so$' >/dev/null; then
+              patchelf --replace-needed libtier0.so libtier0_srv.so "$server_module"
+            fi
+            if patchelf --print-needed "$server_module" | grep '^libvstdlib\.so$' >/dev/null; then
+              patchelf --replace-needed libvstdlib.so libvstdlib_srv.so "$server_module"
+            fi
+            patchelf --print-needed "$server_module" | grep '^libtier0_srv\.so$' >/dev/null || {
+              echo "Missing libtier0_srv.so dependency in $server_module"; exit 1;
+            }
+            patchelf --print-needed "$server_module" | grep '^libvstdlib_srv\.so$' >/dev/null || {
+              echo "Missing libvstdlib_srv.so dependency in $server_module"; exit 1;
+            }
+            echo "=== Patched dependencies: $server_module ==="
+            readelf -d "$server_module" | grep 'NEEDED' || true
+          done
 
           test "$(find "$release" -maxdepth 1 -type f -name '*.dll' | wc -l)" -eq 4
           echo "RELEASE_DIRECTORY=$release" >> "$GITHUB_ENV"
+
+UB_ENV"
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
