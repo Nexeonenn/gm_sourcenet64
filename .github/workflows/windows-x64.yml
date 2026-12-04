@@ -78,7 +78,7 @@ jobs:
           if (-not $installation) { throw 'Visual Studio Build Tools were not found.' }
           $msbuild = Join-Path $installation 'MSBuild\\Current\\Bin\\MSBuild.exe'
 
-          & $msbuild "$env:GITHUB_WORKSPACE\\projects\\windows\\vs2022\\sourcenet.sln" /m /p:Configuration=Release /p:Platform=x86
+          & $msbuild "$env:GITHUB_WORKSPACE\\projects\\windows\\vs2022\\sourcenet.sln" /m /p:Configuration=Release /p:Platform=Win32
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           & $msbuild "$env:GITHUB_WORKSPACE\\projects\\windows\\vs2022\\sourcenet.sln" /m /p:Configuration=Release /p:Platform=x64
