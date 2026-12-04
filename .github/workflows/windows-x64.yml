@@ -138,7 +138,7 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y build-essential g++-multilib libc6-dev-i386 binutils python3
+          sudo apt-get install -y build-essential g++-multilib libc6-dev-i386 binutils patchelf python3
 
       - name: Fetch build dependencies and sanitize MinHook header
         shell: bash
@@ -197,11 +197,342 @@ jobs:
           for entry in "${outputs[@]}"; do
             IFS=: read -r source name elf_class <<< "$entry"
             test -f "$source" || { echo "Missing build output: $source"; exit 1; }
-            readelf -h "$source" | grep -q "Class:.*$elf_class" || {
+            readelf -h "$source" | grep "Class:.*$elf_class" >/dev/null || {
               echo "Wrong architecture in $source (expected $elf_class)"
               exit 1
             }
-            nm -D "$source" | grep -q ' gmod13_open$' || {
+            nm -D "$source" | grep ' gmod13_open
+              echo "GMod entry point gmod13_open missing in $source"
+              exit 1
+            }
+            cp "$source" "$release/$name"
+          done
+
+          # The upstream Source SDK links generic tier0/vstdlib SONAMEs.
+          # Garry's Mod dedicated servers ship the *_srv.so variants instead.
+          for server_module in "$release/gmsv_sourcenet_linux32.dll" "$release/gmsv_sourcenet_linux64.dll"; do
+            echo "=== Dependencies before server SONAME fix: $server_module ==="
+            readelf -d "$server_module" | grep 'NEEDED' || true
+
+            if patchelf --print-needed "$server_module" | grep '^libtier0\\.so
+          test "$(find "$release" -maxdepth 1 -type f -name '*.dll' | wc -l)" -eq 4
+          echo "RELEASE_DIRECTORY=$release" >> "$GITHUB_ENV"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcenet-linux
+          path: ${{ env.RELEASE_DIRECTORY }}/*.dll
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Download module artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/*.dll --generate-notes
+ >/dev/null || {
+              echo "GMod entry point gmod13_open missing in $source"
+              exit 1
+            }
+            cp "$source" "$release/$name"
+          done
+
+          # Server builds must link against the dedicated-server SDK libraries.
+          readelf -d "$release/gmsv_sourcenet_linux32.dll" | grep -q 'libtier0_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux32.dll" | grep -q 'libvstdlib_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux64.dll" | grep -q 'libtier0_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux64.dll" | grep -q 'libvstdlib_srv.so'
+
+          test "$(find "$release" -maxdepth 1 -type f -name '*.dll' | wc -l)" -eq 4
+          echo "RELEASE_DIRECTORY=$release" >> "$GITHUB_ENV"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcenet-linux
+          path: ${{ env.RELEASE_DIRECTORY }}/*.dll
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Download module artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/*.dll --generate-notes
+ >/dev/null; then
+              patchelf --replace-needed libtier0.so libtier0_srv.so "$server_module"
+            fi
+            if patchelf --print-needed "$server_module" | grep '^libvstdlib\\.so
+          test "$(find "$release" -maxdepth 1 -type f -name '*.dll' | wc -l)" -eq 4
+          echo "RELEASE_DIRECTORY=$release" >> "$GITHUB_ENV"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcenet-linux
+          path: ${{ env.RELEASE_DIRECTORY }}/*.dll
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Download module artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/*.dll --generate-notes
+ >/dev/null || {
+              echo "GMod entry point gmod13_open missing in $source"
+              exit 1
+            }
+            cp "$source" "$release/$name"
+          done
+
+          # Server builds must link against the dedicated-server SDK libraries.
+          readelf -d "$release/gmsv_sourcenet_linux32.dll" | grep -q 'libtier0_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux32.dll" | grep -q 'libvstdlib_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux64.dll" | grep -q 'libtier0_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux64.dll" | grep -q 'libvstdlib_srv.so'
+
+          test "$(find "$release" -maxdepth 1 -type f -name '*.dll' | wc -l)" -eq 4
+          echo "RELEASE_DIRECTORY=$release" >> "$GITHUB_ENV"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcenet-linux
+          path: ${{ env.RELEASE_DIRECTORY }}/*.dll
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Download module artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/*.dll --generate-notes
+ >/dev/null; then
+              patchelf --replace-needed libvstdlib.so libvstdlib_srv.so "$server_module"
+            fi
+
+            patchelf --print-needed "$server_module" | grep '^libtier0_srv\\.so
+          test "$(find "$release" -maxdepth 1 -type f -name '*.dll' | wc -l)" -eq 4
+          echo "RELEASE_DIRECTORY=$release" >> "$GITHUB_ENV"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcenet-linux
+          path: ${{ env.RELEASE_DIRECTORY }}/*.dll
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Download module artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/*.dll --generate-notes
+ >/dev/null || {
+              echo "GMod entry point gmod13_open missing in $source"
+              exit 1
+            }
+            cp "$source" "$release/$name"
+          done
+
+          # Server builds must link against the dedicated-server SDK libraries.
+          readelf -d "$release/gmsv_sourcenet_linux32.dll" | grep -q 'libtier0_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux32.dll" | grep -q 'libvstdlib_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux64.dll" | grep -q 'libtier0_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux64.dll" | grep -q 'libvstdlib_srv.so'
+
+          test "$(find "$release" -maxdepth 1 -type f -name '*.dll' | wc -l)" -eq 4
+          echo "RELEASE_DIRECTORY=$release" >> "$GITHUB_ENV"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcenet-linux
+          path: ${{ env.RELEASE_DIRECTORY }}/*.dll
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Download module artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/*.dll --generate-notes
+ >/dev/null || {
+              echo "Dedicated-server dependency libtier0_srv.so is missing in $server_module"
+              exit 1
+            }
+            patchelf --print-needed "$server_module" | grep '^libvstdlib_srv\\.so
+          test "$(find "$release" -maxdepth 1 -type f -name '*.dll' | wc -l)" -eq 4
+          echo "RELEASE_DIRECTORY=$release" >> "$GITHUB_ENV"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcenet-linux
+          path: ${{ env.RELEASE_DIRECTORY }}/*.dll
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Download module artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/*.dll --generate-notes
+ >/dev/null || {
+              echo "GMod entry point gmod13_open missing in $source"
+              exit 1
+            }
+            cp "$source" "$release/$name"
+          done
+
+          # Server builds must link against the dedicated-server SDK libraries.
+          readelf -d "$release/gmsv_sourcenet_linux32.dll" | grep -q 'libtier0_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux32.dll" | grep -q 'libvstdlib_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux64.dll" | grep -q 'libtier0_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux64.dll" | grep -q 'libvstdlib_srv.so'
+
+          test "$(find "$release" -maxdepth 1 -type f -name '*.dll' | wc -l)" -eq 4
+          echo "RELEASE_DIRECTORY=$release" >> "$GITHUB_ENV"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcenet-linux
+          path: ${{ env.RELEASE_DIRECTORY }}/*.dll
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Download module artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/*.dll --generate-notes
+ >/dev/null || {
+              echo "Dedicated-server dependency libvstdlib_srv.so is missing in $server_module"
+              exit 1
+            }
+            echo "=== Dependencies after server SONAME fix: $server_module ==="
+            readelf -d "$server_module" | grep 'NEEDED' || true
+          done
+
+          test "$(find "$release" -maxdepth 1 -type f -name '*.dll' | wc -l)" -eq 4
+          echo "RELEASE_DIRECTORY=$release" >> "$GITHUB_ENV"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcenet-linux
+          path: ${{ env.RELEASE_DIRECTORY }}/*.dll
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Download module artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/*.dll --generate-notes
+ >/dev/null || {
               echo "GMod entry point gmod13_open missing in $source"
               exit 1
             }
