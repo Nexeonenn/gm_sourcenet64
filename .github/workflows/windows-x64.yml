@@ -187,8 +187,8 @@ jobs:
           release="$RUNNER_TEMP/sourcenet-linux"
           mkdir -p "$release"
           outputs=(
-            "projects/linux/gmake/x86/Release/gmcl_sourcenet_linux.dll:gmcl_sourcenet_linux32.dll:ELF32"
-            "projects/linux/gmake/x86/Release/gmsv_sourcenet_linux.dll:gmsv_sourcenet_linux32.dll:ELF32"
+            "projects/linux/gmake/x86/Release/gmcl_sourcenet_linux.dll:gmcl_sourcenet_linux.dll:ELF32"
+            "projects/linux/gmake/x86/Release/gmsv_sourcenet_linux.dll:gmsv_sourcenet_linux.dll:ELF32"
             "projects/linux/gmake/x86_64/Release/gmcl_sourcenet_linux64.dll:gmcl_sourcenet_linux64.dll:ELF64"
             "projects/linux/gmake/x86_64/Release/gmsv_sourcenet_linux64.dll:gmsv_sourcenet_linux64.dll:ELF64"
           )
@@ -199,7 +199,7 @@ jobs:
             nm -D "$source" | grep ' gmod13_open$' >/dev/null || { echo "Missing GMod entry point: $source"; exit 1; }
             cp "$source" "$release/$name"
           done
-          for server_module in "$release/gmsv_sourcenet_linux32.dll" "$release/gmsv_sourcenet_linux64.dll"; do
+          for server_module in "$release/gmsv_sourcenet_linux.dll" "$release/gmsv_sourcenet_linux64.dll"; do
             echo "=== Dependencies: $server_module ==="
             readelf -d "$server_module" | grep 'NEEDED' || true
             needed="$(patchelf --print-needed "$server_module")"
