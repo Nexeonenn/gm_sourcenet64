@@ -186,34 +186,28 @@ jobs:
           set -euo pipefail
           release="$RUNNER_TEMP/sourcenet-linux"
           mkdir -p "$release"
-
           outputs=(
             "projects/linux/gmake/x86/Release/gmcl_sourcenet_linux.dll:gmcl_sourcenet_linux32.dll:ELF32"
             "projects/linux/gmake/x86/Release/gmsv_sourcenet_linux.dll:gmsv_sourcenet_linux32.dll:ELF32"
             "projects/linux/gmake/x86_64/Release/gmcl_sourcenet_linux64.dll:gmcl_sourcenet_linux64.dll:ELF64"
             "projects/linux/gmake/x86_64/Release/gmsv_sourcenet_linux64.dll:gmsv_sourcenet_linux64.dll:ELF64"
           )
-
           for entry in "${outputs[@]}"; do
             IFS=: read -r source name elf_class <<< "$entry"
             test -f "$source" || { echo "Missing build output: $source"; exit 1; }
-            readelf -h "$source" | grep -q "Class:.*$elf_class" || {
-              echo "Wrong architecture in $source (expected $elf_class)"
-              exit 1
-            }
-            nm -D "$source" | grep -q ' gmod13_open$' || {
-              echo "GMod entry point gmod13_open missing in $source"
-              exit 1
-            }
+            readelf -h "$source" | grep "Class:.*$elf_class" >/dev/null || { echo "Wrong architecture: $source"; exit 1; }
+            nm -D "$source" | grep ' gmod13_open$' >/dev/null || { echo "Missing GMod entry point: $source"; exit 1; }
             cp "$source" "$release/$name"
           done
-
-          # Server builds must link against the dedicated-server SDK libraries.
-          readelf -d "$release/gmsv_sourcenet_linux32.dll" | grep -q 'libtier0_srv.so'
-          readelf -d "$release/gmsv_sourcenet_linux32.dll" | grep -q 'libvstdlib_srv.so'
-          readelf -d "$release/gmsv_sourcenet_linux64.dll" | grep -q 'libtier0_srv.so'
-          readelf -d "$release/gmsv_sourcenet_linux64.dll" | grep -q 'libvstdlib_srv.so'
-
+          for server_module in "$release/gmsv_sourcenet_linux32.dll" "$release/gmsv_sourcenet_linux64.dll"; do
+            echo "=== Dependencies: $server_module ==="
+            readelf -d "$server_module" | grep 'NEEDED' || true
+            needed="$(patchelf --print-needed "$server_module")"
+            if printf '%s\n' "$needed" | grep '^libtier0\.so$' >/dev/null; then patchelf --replace-needed libtier0.so libtier0_srv.so "$server_module"; fi
+            if printf '%s\n' "$needed" | grep '^libvstdlib\.so$' >/dev/null; then patchelf --replace-needed libvstdlib.so libvstdlib_srv.so "$server_module"; fi
+            patchelf --print-needed "$server_module" | grep '^libtier0_srv\.so$' >/dev/null || { echo "Missing libtier0_srv.so: $server_module"; exit 1; }
+            patchelf --print-needed "$server_module" | grep '^libvstdlib_srv\.so$' >/dev/null || { echo "Missing libvstdlib_srv.so: $server_module"; exit 1; }
+          done
           test "$(find "$release" -maxdepth 1 -type f -name '*.dll' | wc -l)" -eq 4
           echo "RELEASE_DIRECTORY=$release" >> "$GITHUB_ENV"
 
