@@ -10,79 +10,103 @@ on:
 permissions:
   contents: write
 
+env:
+  GARRYSMOD_COMMON_BRANCH: x86-64-support-sourcesdk
+  GARRYSMOD_COMMON_REPOSITORY: https://github.com/danielga/garrysmod_common.git
+  PREMAKE_VERSION: 5.0.0-beta8
+
 jobs:
   windows:
     name: Build Windows x86 and x64 modules
     runs-on: windows-2022
 
-    env:
-      GARRYSMOD_COMMON_BRANCH: x86-64-support-sourcesdk
-      GARRYSMOD_COMMON_REPOSITORY: https://github.com/danielga/garrysmod_common.git
-      PREMAKE_VERSION: 5.0.0-beta8
-
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
-      - name: Fetch x64 build dependencies
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Fetch build dependencies and sanitize MinHook header
         shell: pwsh
         run: |
-          $dependencies = Join-Path $env:GITHUB_WORKSPACE 'dependencies'
-          $common = Join-Path $dependencies 'garrysmod_common'
-          New-Item -ItemType Directory -Force $dependencies | Out-Null
-          git clone --depth 1 --branch $env:GARRYSMOD_COMMON_BRANCH --recurse-submodules $env:GARRYSMOD_COMMON_REPOSITORY $common
-          
-          $header = Join-Path $common 'detouring/minhook/src/trampoline.h'
-          
-          $bytes = [System.IO.File]::ReadAllBytes($header)
-          
-          while (
-              $bytes.Length -ge 3 -and
-              $bytes[0] -eq 0xEF -and
-              $bytes[1] -eq 0xBB -and
-              $bytes[2] -eq 0xBF
-          ) {
-              $bytes = $bytes[3..($bytes.Length - 1)]
-          }
-          
-          [System.IO.File]::WriteAllBytes($header, $bytes)
-          
-          Write-Host "Fixed UTF-8 BOM in trampoline.h"
-          
-          $premakeDirectory = Join-Path $dependencies 'windows/premake-core'
-          $archive = Join-Path $premakeDirectory 'premake.zip'
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dependencies | Out-Null
+          git clone --depth 1 --branch $env:GARRYSMOD_COMMON_BRANCH --recurse-submodules $env:GARRYSMOD_COMMON_REPOSITORY dependencies/garrysmod_common
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to clone garrysmod_common.' }
+
+          @'
+          from pathlib import Path
+
+          header = Path("dependencies/garrysmod_common/detouring/minhook/src/trampoline.h")
+          data = header.read_bytes()
+          original = len(data)
+
+          while data.startswith(b"\\xef\\xbb\\xbf"):
+              data = data[3:]
+
+          if data.startswith(b"\\xef\\xbb\\xbf"):
+              raise SystemExit("UTF-8 BOM remains in trampoline.h")
+
+          header.write_bytes(data)
+          print(f"Removed {original - len(data)} leading UTF-8 BOM byte(s) from {header}")
+          '@ | python -
+
+          $premakeDirectory = "dependencies/windows/premake-core"
           New-Item -ItemType Directory -Force $premakeDirectory | Out-Null
+          $archive = Join-Path $premakeDirectory "premake.zip"
           Invoke-WebRequest -Uri "https://github.com/danielga/garrysmod_common/releases/download/premake-build%2F$env:PREMAKE_VERSION/premake-$env:PREMAKE_VERSION-windows.zip" -OutFile $archive
           Expand-Archive -LiteralPath $archive -DestinationPath $premakeDirectory -Force
 
-      - name: Generate Visual Studio project
+      - name: Generate Visual Studio solution
         shell: pwsh
         env:
-          GARRYSMOD_COMMON: ${{ github.workspace }}\dependencies\garrysmod_common
+          GARRYSMOD_COMMON: ${{ github.workspace }}\\dependencies\\garrysmod_common
         run: |
-          & "$env:GITHUB_WORKSPACE\dependencies\windows\premake-core\premake5.exe" vs2022
+          & "$env:GITHUB_WORKSPACE\\dependencies\\windows\\premake-core\\premake5.exe" vs2022
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Release x86 and x64
         shell: pwsh
         run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vswhere = "${env:ProgramFiles(x86)}\\Microsoft Visual Studio\\Installer\\vswhere.exe"
           $installation = & $vswhere -products '*' -requires Microsoft.Component.MSBuild -latest -property installationPath
           if (-not $installation) { throw 'Visual Studio Build Tools were not found.' }
-          $msbuild = Join-Path $installation 'MSBuild\Current\Bin\MSBuild.exe'
-          & $msbuild "$env:GITHUB_WORKSPACE\projects\windows\vs2022\sourcenet.sln" /m /p:Configuration=Release /p:Platform=Win32
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $msbuild "$env:GITHUB_WORKSPACE\projects\windows\vs2022\sourcenet.sln" /m /p:Configuration=Release /p:Platform=x64
+          $msbuild = Join-Path $installation 'MSBuild\\Current\\Bin\\MSBuild.exe'
+
+          & $msbuild "$env:GITHUB_WORKSPACE\\projects\\windows\\vs2022\\sourcenet.sln" /m /p:Configuration=Release /p:Platform=x86
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Stage release files
+          & $msbuild "$env:GITHUB_WORKSPACE\\projects\\windows\\vs2022\\sourcenet.sln" /m /p:Configuration=Release /p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage Windows modules
         shell: pwsh
         run: |
           $release = Join-Path $env:RUNNER_TEMP 'sourcenet-windows'
           New-Item -ItemType Directory -Force $release | Out-Null
-          Copy-Item "$env:GITHUB_WORKSPACE\projects\windows\vs2022\x86_64\Release\gmcl_sourcenet_win64.dll" $release
-          Copy-Item "$env:GITHUB_WORKSPACE\projects\windows\vs2022\x86_64\Release\gmsv_sourcenet_win64.dll" $release
-          Copy-Item "$env:GITHUB_WORKSPACE\projects\windows\vs2022\x86\Release\gmcl_sourcenet_win32.dll" $release
-          Copy-Item "$env:GITHUB_WORKSPACE\projects\windows\vs2022\x86\Release\gmsv_sourcenet_win32.dll" $release
+
+          $files = @(
+            @{ Path = 'projects/windows/vs2022/x86/Release/gmcl_sourcenet_win32.dll'; Name = 'gmcl_sourcenet_win32.dll' },
+            @{ Path = 'projects/windows/vs2022/x86/Release/gmsv_sourcenet_win32.dll'; Name = 'gmsv_sourcenet_win32.dll' },
+            @{ Path = 'projects/windows/vs2022/x86_64/Release/gmcl_sourcenet_win64.dll'; Name = 'gmcl_sourcenet_win64.dll' },
+            @{ Path = 'projects/windows/vs2022/x86_64/Release/gmsv_sourcenet_win64.dll'; Name = 'gmsv_sourcenet_win64.dll' }
+          )
+
+          foreach ($file in $files) {
+            $source = Join-Path $env:GITHUB_WORKSPACE $file.Path
+            if (-not (Test-Path $source)) { throw "Expected build output not found: $source" }
+            Copy-Item $source (Join-Path $release $file.Name)
+          }
+
+          if ((Get-ChildItem $release -Filter '*.dll').Count -ne 4) {
+            throw 'Expected exactly four Windows module binaries.'
+          }
+
           "RELEASE_DIRECTORY=$release" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Upload Windows artifacts
@@ -92,15 +116,11 @@ jobs:
           path: ${{ env.RELEASE_DIRECTORY }}/*.dll
           if-no-files-found: error
 
-
   linux:
     name: Build Linux x86 and x64 modules
     runs-on: ubuntu-22.04
 
     env:
-      GARRYSMOD_COMMON_BRANCH: x86-64-support-sourcesdk
-      GARRYSMOD_COMMON_REPOSITORY: https://github.com/danielga/garrysmod_common.git
-      PREMAKE_VERSION: 5.0.0-beta8
       CC: gcc
       CXX: g++
       AR: gcc-ar
@@ -110,35 +130,39 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
-      - name: Install 32-bit build support
+      - name: Install build dependencies
         shell: bash
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y g++-multilib libc6-dev-i386
+          sudo apt-get install -y build-essential g++-multilib libc6-dev-i386 binutils python3
 
-      - name: Fetch x64 build dependencies
+      - name: Fetch build dependencies and sanitize MinHook header
         shell: bash
         run: |
-          mkdir -p dependencies
+          set -euo pipefail
           git clone --depth 1 --branch "$GARRYSMOD_COMMON_BRANCH" --recurse-submodules "$GARRYSMOD_COMMON_REPOSITORY" dependencies/garrysmod_common
+
           python3 - <<'PY'
           from pathlib import Path
-          
-          header = Path(
-              "dependencies/garrysmod_common/detouring/minhook/src/trampoline.h"
-          )
-          
+
+          header = Path("dependencies/garrysmod_common/detouring/minhook/src/trampoline.h")
           data = header.read_bytes()
-          
-          while data.startswith(b'\xef\xbb\xbf'):
+          original = len(data)
+
+          while data.startswith(b"\\xef\\xbb\\xbf"):
               data = data[3:]
-          
+
+          if data.startswith(b"\\xef\\xbb\\xbf"):
+              raise SystemExit("UTF-8 BOM remains in trampoline.h")
+
           header.write_bytes(data)
-          
-          print("Fixed UTF-8 BOM in trampoline.h")
+          print(f"Removed {original - len(data)} leading UTF-8 BOM byte(s) from {header}")
           PY
+
           mkdir -p dependencies/linux/premake-core
           curl -fsSL "https://github.com/danielga/garrysmod_common/releases/download/premake-build%2F${PREMAKE_VERSION}/premake-${PREMAKE_VERSION}-linux.tar.gz" | tar -xz -C dependencies/linux/premake-core
           chmod +x dependencies/linux/premake-core/premake5
@@ -152,17 +176,44 @@ jobs:
       - name: Build Release x86 and x64
         shell: bash
         run: |
+          set -euo pipefail
           make -C projects/linux/gmake -j"$(getconf _NPROCESSORS_ONLN)" config=release_x86
           make -C projects/linux/gmake -j"$(getconf _NPROCESSORS_ONLN)" config=release_x86_64
 
-      - name: Stage release files
+      - name: Validate and stage Linux modules
         shell: bash
         run: |
+          set -euo pipefail
           release="$RUNNER_TEMP/sourcenet-linux"
           mkdir -p "$release"
-          find projects/linux/gmake -type f -path '*/Release/*.dll' -exec cp {} "$release" \;
-          mv "$release/gmcl_sourcenet_linux.dll" "$release/gmcl_sourcenet_linux32.dll"
-          mv "$release/gmsv_sourcenet_linux.dll" "$release/gmsv_sourcenet_linux32.dll"
+
+          outputs=(
+            "projects/linux/gmake/x86/Release/gmcl_sourcenet_linux.dll:gmcl_sourcenet_linux32.dll:ELF32"
+            "projects/linux/gmake/x86/Release/gmsv_sourcenet_linux.dll:gmsv_sourcenet_linux32.dll:ELF32"
+            "projects/linux/gmake/x86_64/Release/gmcl_sourcenet_linux64.dll:gmcl_sourcenet_linux64.dll:ELF64"
+            "projects/linux/gmake/x86_64/Release/gmsv_sourcenet_linux64.dll:gmsv_sourcenet_linux64.dll:ELF64"
+          )
+
+          for entry in "${outputs[@]}"; do
+            IFS=: read -r source name elf_class <<< "$entry"
+            test -f "$source" || { echo "Missing build output: $source"; exit 1; }
+            readelf -h "$source" | grep -q "Class:.*$elf_class" || {
+              echo "Wrong architecture in $source (expected $elf_class)"
+              exit 1
+            }
+            nm -D "$source" | grep -q ' gmod13_open$' || {
+              echo "GMod entry point gmod13_open missing in $source"
+              exit 1
+            }
+            cp "$source" "$release/$name"
+          done
+
+          # Server builds must link against the dedicated-server SDK libraries.
+          readelf -d "$release/gmsv_sourcenet_linux32.dll" | grep -q 'libtier0_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux32.dll" | grep -q 'libvstdlib_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux64.dll" | grep -q 'libtier0_srv.so'
+          readelf -d "$release/gmsv_sourcenet_linux64.dll" | grep -q 'libvstdlib_srv.so'
+
           test "$(find "$release" -maxdepth 1 -type f -name '*.dll' | wc -l)" -eq 4
           echo "RELEASE_DIRECTORY=$release" >> "$GITHUB_ENV"
 
@@ -180,9 +231,6 @@ jobs:
     runs-on: ubuntu-22.04
 
     steps:
-      - name: Check out release tag
-        uses: actions/checkout@v4
-
       - name: Download module artifacts
         uses: actions/download-artifact@v4
         with:
