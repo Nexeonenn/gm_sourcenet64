@@ -17,8 +17,10 @@
 namespace NetChannel
 {
 	static int32_t metatype = 0;
-	static const char *metaname = "CNetChan";
-	static const char *table_name = "sourcenet_CNetChan";
+	// Keep SourceNet userdata/metatable state separate from HolyLib's CNetChan.
+	static const char *metaname = "sourcenet_CNetChan_meta";
+	static const char *table_name = "sourcenet_CNetChan_instances";
+	static const char *global_name = "sourcenet_CNetChan";
 
 	bool IsValid( CNetChan *netchan )
 	{
@@ -1390,30 +1392,54 @@ namespace NetChannel
 
 
 
-		RegisterGlobal( LUA );
+		// RegisterGlobal is called after the top-level sourcenet table exists.
 	}
 
 	void RegisterGlobal( GarrysMod::Lua::ILuaBase *LUA )
 	{
-		// Push the actual global table. This avoids relying on the
-		// INDEX_GLOBAL pseudo-index on newer GMod Lua interfaces.
+		// Publish the constructor inside SourceNet's namespace. Never claim
+		// the global CNetChan name, which may belong to HolyLib.
 		LUA->PushSpecial( GarrysMod::Lua::SPECIAL_GLOB );
-		LUA->PushCFunction( Constructor );
-		LUA->SetField( -2, metaname );
+		LUA->GetField( -1, "sourcenet" );
+		if( !LUA->IsType( -1, GarrysMod::Lua::Type::TABLE ) )
+		{
+			LUA->Pop( 2 );
+			LUA->ThrowError( "failed to find sourcenet namespace" );
+		}
 
-		LUA->GetField( -1, metaname );
+		LUA->PushCFunction( Constructor );
+		LUA->SetField( -2, "CNetChan" );
+		LUA->Pop( 1 );
+
+		// Also provide a collision-free global alias for existing Lua code
+		// that prefers a global constructor.
+		LUA->PushCFunction( Constructor );
+		LUA->SetField( -2, global_name );
+
+		LUA->GetField( -1, global_name );
 		if( !LUA->IsType( -1, GarrysMod::Lua::Type::FUNCTION ) )
 		{
 			LUA->Pop( 2 );
-			LUA->ThrowError( "failed to register global CNetChan constructor" );
+			LUA->ThrowError( "failed to register sourcenet_CNetChan constructor" );
 		}
 		LUA->Pop( 2 );
 	}
 
 	void Deinitialize( GarrysMod::Lua::ILuaBase *LUA )
 	{
+		// Remove only SourceNet-owned globals; leave HolyLib's CNetChan intact.
+		LUA->PushSpecial( GarrysMod::Lua::SPECIAL_GLOB );
+		LUA->GetField( -1, "sourcenet" );
+		if( LUA->IsType( -1, GarrysMod::Lua::Type::TABLE ) )
+		{
+			LUA->PushNil( );
+			LUA->SetField( -2, "CNetChan" );
+		}
+		LUA->Pop( 1 );
+
 		LUA->PushNil( );
-		LUA->SetField( GarrysMod::Lua::INDEX_GLOBAL, metaname );
+		LUA->SetField( -2, global_name );
+		LUA->Pop( 1 );
 
 
 
