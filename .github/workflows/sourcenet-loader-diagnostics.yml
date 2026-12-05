@@ -92,49 +92,36 @@ jobs:
           set -euxo pipefail
           dependencies/linux/premake-core/premake5 gmake
 
-      - name: Build server module (Linux x86)
+      - name: Build server modules (Linux x86 and x86-64)
         run: |
           set -euxo pipefail
-          make -C projects/linux/gmake -j"$(getconf _NPROCESSORS_ONLN)" config=release_x86
+          jobs="$(getconf _NPROCESSORS_ONLN)"
+          make -C projects/linux/gmake -j"$jobs" config=release_x86
+          make -C projects/linux/gmake -j"$jobs" config=release_x86_64
 
       - name: Inspect ELF, entry points and unresolved symbols
         run: |
           set -uo pipefail
-          module="projects/linux/gmake/x86/Release/gmsv_sourcenet_linux.dll"
-          test -f "$module" || { echo "::error::Build output missing: $module"; exit 1; }
+          x86_module="projects/linux/gmake/x86_64/Release/gmsv_sourcenet_linux.dll"
+          x64_module="projects/linux/gmake/x86_64/Release/gmsv_sourcenet_linux.dll"
+          test -f "$x86_module" || { echo "::error::Build output missing: $x86_module"; exit 1; }
+          test -f "$x64_module" || { echo "::error::Build output missing: $x64_module"; exit 1; }
 
           mkdir -p diagnostics
-          {
-            echo "=== FILE ==="
-            file "$module"
-            echo
-            echo "=== ELF HEADER ==="
-            readelf -h "$module"
-            echo
-            echo "=== NEEDED LIBRARIES ==="
-            readelf -d "$module" | grep NEEDED || true
-            echo
-            echo "=== GMod ENTRY POINTS ==="
-            nm -D "$module" | grep -E 'gmod13_(open|close)$' || true
-            echo
-            echo "=== UNDEFINED DYNAMIC SYMBOLS ==="
-            nm -D --undefined-only "$module" | c++filt || true
-            echo
-            echo "=== SOURCE NET REGISTRATION STRINGS ==="
-            strings "$module" | grep -Ei 'sourcenet|CNetChan|failed to register|LoggingSystem|LOG_GENERAL' || true
-          } | tee diagnostics/linux-x86-report.txt
-
-          nm -D "$module" | grep -q ' gmod13_open$' || {
-            echo "::error::Missing gmod13_open entry point"
-            exit 1
-          }
-
-          readelf -h "$module" | grep -q 'Class:.*ELF32' || {
-            echo "::error::Module is not ELF32"
-            exit 1
-          }
-
-          cp "$module" diagnostics/
+          for arch in x86 x86_64; do
+            if [ "$arch" = x86 ]; then module="$x86_module"; else module="$x64_module"; fi
+            {
+              echo "=== FILE ($arch) ==="
+              file "$module"
+              echo
+              echo "=== ELF HEADER ==="
+              readelf -h "$module"
+              echo
+              echo "=== NEEDED LIBRARIES ==="
+              readelf -d "$module" | grep NEEDED || true
+              echo
+              echo "=== GMod ENTRY POINTS ==="
+              nm -D "$module" | grep -E 'gmod13_(open|close)
 
       - name: Install SteamCMD
         if: ${{ github.event_name == 'push' || inputs.runtime_test }}
@@ -181,7 +168,7 @@ jobs:
         run: |
           set -euxo pipefail
           install_dir="$(cat "$RUNNER_TEMP/gmod-server-path")"
-          module="projects/linux/gmake/x86/Release/gmsv_sourcenet_linux.dll"
+          module="projects/linux/gmake/x86_64/Release/gmsv_sourcenet_linux.dll"
 
           tier0_srv="$(find "$install_dir" -type f -name libtier0_srv.so -print -quit)"
           vstdlib_srv="$(find "$install_dir" -type f -name libvstdlib_srv.so -print -quit)"
@@ -291,7 +278,348 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sourcenet-linux-x86-runtime-diagnostics
+          name: sourcenet-linux-x86-and-x86_64-runtime-diagnostics
+          path: diagnostics/
+          if-no-files-found: warn
+          retention-days: 14
+ || true
+              echo
+              echo "=== UNDEFINED DYNAMIC SYMBOLS ==="
+              nm -D --undefined-only "$module" | c++filt || true
+              echo
+              echo "=== SOURCE NET REGISTRATION STRINGS ==="
+              strings "$module" | grep -Ei 'sourcenet|CNetChan|failed to register|LoggingSystem|LOG_GENERAL' || true
+            } | tee "diagnostics/linux-$arch-report.txt"
+
+            nm -D "$module" | grep -q ' gmod13_open
+
+      - name: Install SteamCMD
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/steamcmd"
+          curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C "$RUNNER_TEMP/steamcmd"
+
+      - name: Prime SteamCMD app metadata
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -euxo pipefail
+          "$RUNNER_TEMP/steamcmd/steamcmd.sh" \
+            +login anonymous \
+            +app_info_update 1 \
+            +app_info_print 4020 \
+            +quit 2>&1 | tee "$RUNNER_TEMP/gmod-appinfo.log"
+
+          grep -Eiq '"4020"|Garry.s Mod Dedicated Server|depots' "$RUNNER_TEMP/gmod-appinfo.log" || {
+            echo "::error::SteamCMD did not return app metadata for GMod Dedicated Server (4020)"
+            exit 1
+          }
+
+      - name: Install Garry's Mod Dedicated Server dev branch
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -euxo pipefail
+          install_dir="$RUNNER_TEMP/gmod-dev"
+          mkdir -p "$install_dir"
+
+          # SteamCMD can race its first app-info download against app_update on a
+          # fresh runner. Metadata is explicitly refreshed and queried above.
+          "$RUNNER_TEMP/steamcmd/steamcmd.sh" \
+            +force_install_dir "$install_dir" \
+            +login anonymous \
+            +app_update 4020 -beta dev validate \
+            +quit 2>&1 | tee "$RUNNER_TEMP/gmod-install.log"
+
+          test -x "$install_dir/srcds_run"
+          echo "$install_dir" > "$RUNNER_TEMP/gmod-server-path"
+
+      - name: Install SourceNet and write Lua runtime test
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -euxo pipefail
+          install_dir="$(cat "$RUNNER_TEMP/gmod-server-path")"
+          module="projects/linux/gmake/x86_64/Release/gmsv_sourcenet_linux.dll"
+
+          tier0_srv="$(find "$install_dir" -type f -name libtier0_srv.so -print -quit)"
+          vstdlib_srv="$(find "$install_dir" -type f -name libvstdlib_srv.so -print -quit)"
+          test -n "$tier0_srv" || { echo "::error::libtier0_srv.so not found in installed GMod DS"; exit 1; }
+          test -n "$vstdlib_srv" || { echo "::error::libvstdlib_srv.so not found in installed GMod DS"; exit 1; }
+
+          patchelf --replace-needed libtier0.so libtier0_srv.so "$module"
+          patchelf --replace-needed libvstdlib.so libvstdlib_srv.so "$module"
+
+          {
+            echo "=== PROVIDERS OF UNRESOLVED LOGGING SYMBOLS ==="
+            for candidate in "$install_dir/srcds_linux" "$install_dir/bin"/*.so "$install_dir/garrysmod/bin"/*.so; do
+              [ -f "$candidate" ] || continue
+              if nm -D --defined-only "$candidate" 2>/dev/null | grep -Eq ' (LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log)(@@[^ ]*)?$'; then
+                echo "provider: $candidate"
+                nm -D --defined-only "$candidate" 2>/dev/null | grep -E ' (LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log)(@@[^ ]*)?$' || true
+              fi
+            done
+            echo
+            echo "=== DEDICATED SERVER LIBRARIES ==="
+            printf 'tier0: %s\n' "$tier0_srv"
+            printf 'vstdlib: %s\n' "$vstdlib_srv"
+            echo
+            echo "=== SERVER LIBRARY SONAMES ==="
+            readelf -d "$tier0_srv" | grep SONAME || true
+            readelf -d "$vstdlib_srv" | grep SONAME || true
+            echo
+            echo "=== PATCHED MODULE NEEDED ==="
+            readelf -d "$module" | grep NEEDED
+            echo
+            echo "=== LOADER RESOLUTION ==="
+            LD_LIBRARY_PATH="$(dirname "$tier0_srv"):$(dirname "$vstdlib_srv")" ldd -r "$module" || true
+          } | tee "$GITHUB_WORKSPACE/diagnostics/module-loader-report.txt"
+
+          mkdir -p "$install_dir/garrysmod/lua/bin" "$install_dir/garrysmod/lua/autorun/server"
+          cp "$module" "$install_dir/garrysmod/lua/bin/"
+
+          {
+            echo "=== MODULE FILE ==="
+            ls -l "$install_dir/garrysmod/lua/bin/gmsv_sourcenet_linux.dll"
+            echo
+            echo "=== MODULE DEPENDENCIES (STATIC) ==="
+            readelf -d "$install_dir/garrysmod/lua/bin/gmsv_sourcenet_linux.dll" | grep -E 'NEEDED|RPATH|RUNPATH' || true
+            echo
+            echo "=== MODULE DEPENDENCIES (RESOLVED FROM SERVER ROOT) ==="
+            LD_LIBRARY_PATH="$(dirname "$tier0_srv"):$(dirname "$vstdlib_srv")" ldd -r "$install_dir/garrysmod/lua/bin/gmsv_sourcenet_linux.dll" || true
+          } | tee -a "$GITHUB_WORKSPACE/diagnostics/module-loader-report.txt"
+
+          cat > "$install_dir/garrysmod/lua/autorun/server/sourcenet_ci_test.lua" <<'LUA'
+          print("[SourceNet CI] AUTORUN_STARTED")
+
+          local ok, result = pcall(require, "sourcenet")
+          print("[SourceNet CI] require_ok=" .. tostring(ok))
+          print("[SourceNet CI] require_result_type=" .. type(result))
+          print("[SourceNet CI] require_result=" .. tostring(result))
+
+          local sn = rawget(_G, "sourcenet")
+          print("[SourceNet CI] sourcenet_type=" .. type(sn))
+          if type(sn) == "table" then
+              print("[SourceNet CI] version=" .. tostring(sn.Version))
+              print("[SourceNet CI] version_num=" .. tostring(sn.VersionNum))
+              print("[SourceNet CI] sourcenet.CNetChan_type=" .. type(sn.CNetChan))
+          end
+
+          print("[SourceNet CI] sourcenet_CNetChan_type=" .. type(rawget(_G, "sourcenet_CNetChan")))
+          print("[SourceNet CI] legacy_CNetChan_type=" .. type(rawget(_G, "CNetChan")))
+
+          local passed = ok
+              and type(sn) == "table"
+              and type(sn.CNetChan) == "function"
+              and type(rawget(_G, "sourcenet_CNetChan")) == "function"
+
+          if passed then
+              print("[SourceNet CI] RESULT=PASS")
+          else
+              print("[SourceNet CI] RESULT=FAIL")
+          end
+          LUA
+
+      - name: Boot srcds and execute Lua test
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -uo pipefail
+          install_dir="$(cat "$RUNNER_TEMP/gmod-server-path")"
+          cd "$install_dir"
+          mkdir -p "$GITHUB_WORKSPACE/diagnostics"
+          export LD_LIBRARY_PATH="$(find "$install_dir" -type f -name libtier0_srv.so -printf '%h\n' -quit):$(find "$install_dir" -type f -name libvstdlib_srv.so -printf '%h\n' -quit):${LD_LIBRARY_PATH:-}"
+          set +e
+          timeout --signal=INT --kill-after=10s 150s ./srcds_run \
+            -game garrysmod -console -usercon -insecure \
+            -ip 127.0.0.1 -port 27025 -maxplayers 2 \
+            +sv_lan 1 +map gm_construct \
+            2>&1 | tee "$GITHUB_WORKSPACE/diagnostics/srcds-dev-runtime.log"
+          server_rc=${PIPESTATUS[0]}
+          set -e
+          echo "srcds_exit_code=$server_rc" | tee "$GITHUB_WORKSPACE/diagnostics/srcds-exit-code.txt"
+
+          if grep -Fq '[SourceNet CI] RESULT=PASS' "$GITHUB_WORKSPACE/diagnostics/srcds-dev-runtime.log"; then
+            echo "runtime_result=PASS" >> "$GITHUB_OUTPUT"
+          else
+            echo "runtime_result=FAIL" >> "$GITHUB_OUTPUT"
+            echo "::error::SourceNet Lua runtime test did not pass"
+            exit 1
+          fi
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcenet-linux-x86-and-x86_64-runtime-diagnostics
+          path: diagnostics/
+          if-no-files-found: warn
+          retention-days: 14
+ || {
+              echo "::error::Missing gmod13_open entry point in $arch module"
+              exit 1
+            }
+          done
+
+          readelf -h "$x86_module" | grep -q 'Class:.*ELF32' || { echo "::error::x86 module is not ELF32"; exit 1; }
+          readelf -h "$x64_module" | grep -q 'Class:.*ELF64' || { echo "::error::x86_64 module is not ELF64"; exit 1; }
+
+          cp "$x86_module" diagnostics/
+          cp "$x64_module" diagnostics/gmsv_sourcenet_linux_x86_64.dll
+
+      - name: Install SteamCMD
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/steamcmd"
+          curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C "$RUNNER_TEMP/steamcmd"
+
+      - name: Prime SteamCMD app metadata
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -euxo pipefail
+          "$RUNNER_TEMP/steamcmd/steamcmd.sh" \
+            +login anonymous \
+            +app_info_update 1 \
+            +app_info_print 4020 \
+            +quit 2>&1 | tee "$RUNNER_TEMP/gmod-appinfo.log"
+
+          grep -Eiq '"4020"|Garry.s Mod Dedicated Server|depots' "$RUNNER_TEMP/gmod-appinfo.log" || {
+            echo "::error::SteamCMD did not return app metadata for GMod Dedicated Server (4020)"
+            exit 1
+          }
+
+      - name: Install Garry's Mod Dedicated Server dev branch
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -euxo pipefail
+          install_dir="$RUNNER_TEMP/gmod-dev"
+          mkdir -p "$install_dir"
+
+          # SteamCMD can race its first app-info download against app_update on a
+          # fresh runner. Metadata is explicitly refreshed and queried above.
+          "$RUNNER_TEMP/steamcmd/steamcmd.sh" \
+            +force_install_dir "$install_dir" \
+            +login anonymous \
+            +app_update 4020 -beta dev validate \
+            +quit 2>&1 | tee "$RUNNER_TEMP/gmod-install.log"
+
+          test -x "$install_dir/srcds_run"
+          echo "$install_dir" > "$RUNNER_TEMP/gmod-server-path"
+
+      - name: Install SourceNet and write Lua runtime test
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -euxo pipefail
+          install_dir="$(cat "$RUNNER_TEMP/gmod-server-path")"
+          module="projects/linux/gmake/x86_64/Release/gmsv_sourcenet_linux.dll"
+
+          tier0_srv="$(find "$install_dir" -type f -name libtier0_srv.so -print -quit)"
+          vstdlib_srv="$(find "$install_dir" -type f -name libvstdlib_srv.so -print -quit)"
+          test -n "$tier0_srv" || { echo "::error::libtier0_srv.so not found in installed GMod DS"; exit 1; }
+          test -n "$vstdlib_srv" || { echo "::error::libvstdlib_srv.so not found in installed GMod DS"; exit 1; }
+
+          patchelf --replace-needed libtier0.so libtier0_srv.so "$module"
+          patchelf --replace-needed libvstdlib.so libvstdlib_srv.so "$module"
+
+          {
+            echo "=== PROVIDERS OF UNRESOLVED LOGGING SYMBOLS ==="
+            for candidate in "$install_dir/srcds_linux" "$install_dir/bin"/*.so "$install_dir/garrysmod/bin"/*.so; do
+              [ -f "$candidate" ] || continue
+              if nm -D --defined-only "$candidate" 2>/dev/null | grep -Eq ' (LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log)(@@[^ ]*)?$'; then
+                echo "provider: $candidate"
+                nm -D --defined-only "$candidate" 2>/dev/null | grep -E ' (LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log)(@@[^ ]*)?$' || true
+              fi
+            done
+            echo
+            echo "=== DEDICATED SERVER LIBRARIES ==="
+            printf 'tier0: %s\n' "$tier0_srv"
+            printf 'vstdlib: %s\n' "$vstdlib_srv"
+            echo
+            echo "=== SERVER LIBRARY SONAMES ==="
+            readelf -d "$tier0_srv" | grep SONAME || true
+            readelf -d "$vstdlib_srv" | grep SONAME || true
+            echo
+            echo "=== PATCHED MODULE NEEDED ==="
+            readelf -d "$module" | grep NEEDED
+            echo
+            echo "=== LOADER RESOLUTION ==="
+            LD_LIBRARY_PATH="$(dirname "$tier0_srv"):$(dirname "$vstdlib_srv")" ldd -r "$module" || true
+          } | tee "$GITHUB_WORKSPACE/diagnostics/module-loader-report.txt"
+
+          mkdir -p "$install_dir/garrysmod/lua/bin" "$install_dir/garrysmod/lua/autorun/server"
+          cp "$module" "$install_dir/garrysmod/lua/bin/"
+
+          {
+            echo "=== MODULE FILE ==="
+            ls -l "$install_dir/garrysmod/lua/bin/gmsv_sourcenet_linux.dll"
+            echo
+            echo "=== MODULE DEPENDENCIES (STATIC) ==="
+            readelf -d "$install_dir/garrysmod/lua/bin/gmsv_sourcenet_linux.dll" | grep -E 'NEEDED|RPATH|RUNPATH' || true
+            echo
+            echo "=== MODULE DEPENDENCIES (RESOLVED FROM SERVER ROOT) ==="
+            LD_LIBRARY_PATH="$(dirname "$tier0_srv"):$(dirname "$vstdlib_srv")" ldd -r "$install_dir/garrysmod/lua/bin/gmsv_sourcenet_linux.dll" || true
+          } | tee -a "$GITHUB_WORKSPACE/diagnostics/module-loader-report.txt"
+
+          cat > "$install_dir/garrysmod/lua/autorun/server/sourcenet_ci_test.lua" <<'LUA'
+          print("[SourceNet CI] AUTORUN_STARTED")
+
+          local ok, result = pcall(require, "sourcenet")
+          print("[SourceNet CI] require_ok=" .. tostring(ok))
+          print("[SourceNet CI] require_result_type=" .. type(result))
+          print("[SourceNet CI] require_result=" .. tostring(result))
+
+          local sn = rawget(_G, "sourcenet")
+          print("[SourceNet CI] sourcenet_type=" .. type(sn))
+          if type(sn) == "table" then
+              print("[SourceNet CI] version=" .. tostring(sn.Version))
+              print("[SourceNet CI] version_num=" .. tostring(sn.VersionNum))
+              print("[SourceNet CI] sourcenet.CNetChan_type=" .. type(sn.CNetChan))
+          end
+
+          print("[SourceNet CI] sourcenet_CNetChan_type=" .. type(rawget(_G, "sourcenet_CNetChan")))
+          print("[SourceNet CI] legacy_CNetChan_type=" .. type(rawget(_G, "CNetChan")))
+
+          local passed = ok
+              and type(sn) == "table"
+              and type(sn.CNetChan) == "function"
+              and type(rawget(_G, "sourcenet_CNetChan")) == "function"
+
+          if passed then
+              print("[SourceNet CI] RESULT=PASS")
+          else
+              print("[SourceNet CI] RESULT=FAIL")
+          end
+          LUA
+
+      - name: Boot srcds and execute Lua test
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -uo pipefail
+          install_dir="$(cat "$RUNNER_TEMP/gmod-server-path")"
+          cd "$install_dir"
+          mkdir -p "$GITHUB_WORKSPACE/diagnostics"
+          export LD_LIBRARY_PATH="$(find "$install_dir" -type f -name libtier0_srv.so -printf '%h\n' -quit):$(find "$install_dir" -type f -name libvstdlib_srv.so -printf '%h\n' -quit):${LD_LIBRARY_PATH:-}"
+          set +e
+          timeout --signal=INT --kill-after=10s 150s ./srcds_run \
+            -game garrysmod -console -usercon -insecure \
+            -ip 127.0.0.1 -port 27025 -maxplayers 2 \
+            +sv_lan 1 +map gm_construct \
+            2>&1 | tee "$GITHUB_WORKSPACE/diagnostics/srcds-dev-runtime.log"
+          server_rc=${PIPESTATUS[0]}
+          set -e
+          echo "srcds_exit_code=$server_rc" | tee "$GITHUB_WORKSPACE/diagnostics/srcds-exit-code.txt"
+
+          if grep -Fq '[SourceNet CI] RESULT=PASS' "$GITHUB_WORKSPACE/diagnostics/srcds-dev-runtime.log"; then
+            echo "runtime_result=PASS" >> "$GITHUB_OUTPUT"
+          else
+            echo "runtime_result=FAIL" >> "$GITHUB_OUTPUT"
+            echo "::error::SourceNet Lua runtime test did not pass"
+            exit 1
+          fi
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcenet-linux-x86-and-x86_64-runtime-diagnostics
           path: diagnostics/
           if-no-files-found: warn
           retention-days: 14
