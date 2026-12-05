@@ -101,7 +101,7 @@ jobs:
           x64_module=""
 
           echo "=== BUILT SOURCENET MODULE CANDIDATES ==="
-          find projects/linux/gmake -type f -name 'gmsv_sourcenet_linux.dll' -print
+          find projects/linux/gmake -type f -name 'gmsv_sourcenet*.dll' -print
 
           while IFS= read -r -d '' candidate; do
             elf_class="$(readelf -h "$candidate" | awk '/Class:/ { print $2; exit }')"
@@ -110,7 +110,7 @@ jobs:
               ELF64) x64_module="$candidate" ;;
               *) echo "::warning::Ignoring non-ELF SourceNet candidate: $candidate ($elf_class)" ;;
             esac
-          done < <(find projects/linux/gmake -type f -name 'gmsv_sourcenet_linux.dll' -print0)
+          done < <(find projects/linux/gmake -type f -name 'gmsv_sourcenet*.dll' -print0)
 
           if [ -z "$x86_module" ] || [ -z "$x64_module" ]; then
             echo "::error::Could not locate both ELF32 and ELF64 SourceNet modules"
@@ -185,7 +185,8 @@ jobs:
         run: |
           set -euxo pipefail
           install_dir="$(cat "$RUNNER_TEMP/gmod-server-path")"
-          module="projects/linux/gmake/x86_64/Release/gmsv_sourcenet_linux.dll"
+          module="diagnostics/gmsv_sourcenet_linux_x86_64.dll"
+          test -f "$module"
           tier0_srv="$(find "$install_dir" -type f -name libtier0_srv.so -print -quit)"
           vstdlib_srv="$(find "$install_dir" -type f -name libvstdlib_srv.so -print -quit)"
           test -n "$tier0_srv"
