@@ -182,14 +182,13 @@ jobs:
           file "$install_dir/srcds_linux" | tee diagnostics/srcds-x86-file.txt
           echo "$install_dir" > "$RUNNER_TEMP/gmod-server-x86-path"
 
-      - name: Install GMod x86-64 branch
+      - name: Verify x86-64 binaries in the same GMod dev install
         if: ${{ github.event_name == 'push' || inputs.runtime_test }}
         run: |
           set -euxo pipefail
-          install_dir="$RUNNER_TEMP/gmod-x86_64"
-          mkdir -p "$install_dir"
-          "$RUNNER_TEMP/steamcmd/steamcmd.sh" +force_install_dir "$install_dir" +login anonymous +app_update 4020 -beta x86-64 validate +quit 2>&1 | tee "$RUNNER_TEMP/gmod-install-x86_64.log"
+          install_dir="$(cat "$RUNNER_TEMP/gmod-server-x86-path")"
           test -x "$install_dir/srcds_run_x64"
+          test -f "$install_dir/bin/linux64/srcds"
           file "$install_dir/bin/linux64/srcds" | tee diagnostics/srcds-x86_64-file.txt
           echo "$install_dir" > "$RUNNER_TEMP/gmod-server-x86_64-path"
 
@@ -199,14 +198,22 @@ jobs:
           set -euxo pipefail
           x86_dir="$(cat "$RUNNER_TEMP/gmod-server-x86-path")"
           x64_dir="$(cat "$RUNNER_TEMP/gmod-server-x86_64-path")"
+          test "$x86_dir" = "$x64_dir"
           x86_module="diagnostics/gmsv_sourcenet_linux.dll"
           x64_module="diagnostics/gmsv_sourcenet_linux_x86_64.dll"
 
           prepare_module() {
             local arch="$1" install_dir="$2" module="$3"
             local tier0_srv vstdlib_srv
-            tier0_srv="$(find "$install_dir" -type f -name libtier0_srv.so -print -quit)"
-            vstdlib_srv="$(find "$install_dir" -type f -name libvstdlib_srv.so -print -quit)"
+            if [ "$arch" = x86 ]; then
+              tier0_srv="$install_dir/bin/libtier0_srv.so"
+              vstdlib_srv="$install_dir/bin/libvstdlib_srv.so"
+            else
+              tier0_srv="$install_dir/bin/linux64/libtier0_srv.so"
+              vstdlib_srv="$install_dir/bin/linux64/libvstdlib_srv.so"
+            fi
+            [ -f "$tier0_srv" ] || tier0_srv="$install_dir/garrysmod/bin/$( [ "$arch" = x86 ] && echo libtier0_srv.so || echo linux64/libtier0_srv.so )"
+            [ -f "$vstdlib_srv" ] || vstdlib_srv="$install_dir/garrysmod/bin/$( [ "$arch" = x86 ] && echo libvstdlib_srv.so || echo linux64/libvstdlib_srv.so )"
             test -n "$tier0_srv"
             test -n "$vstdlib_srv"
 
@@ -272,8 +279,15 @@ jobs:
             local arch="$1" install_dir="$2" launcher="$3" port="$4"
             local log="$GITHUB_WORKSPACE/diagnostics/srcds-$arch-runtime.log"
             local tier0_dir vstdlib_dir server_rc
-            tier0_dir="$(find "$install_dir" -type f -name libtier0_srv.so -printf '%h\n' -quit)"
-            vstdlib_dir="$(find "$install_dir" -type f -name libvstdlib_srv.so -printf '%h\n' -quit)"
+            if [ "$arch" = x86 ]; then
+              tier0_dir="$install_dir/bin"
+            else
+              tier0_dir="$install_dir/bin/linux64"
+            fi
+            if [ ! -f "$tier0_dir/libtier0_srv.so" ]; then
+              if [ "$arch" = x86 ]; then tier0_dir="$install_dir/garrysmod/bin"; else tier0_dir="$install_dir/garrysmod/bin/linux64"; fi
+            fi
+            vstdlib_dir="$tier0_dir"
 
             echo "=== Starting $arch server via $launcher ==="
             (
