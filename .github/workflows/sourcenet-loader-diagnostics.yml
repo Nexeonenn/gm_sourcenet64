@@ -156,6 +156,20 @@ jobs:
           cp "$x86_module" diagnostics/
           cp "$x64_module" diagnostics/gmsv_sourcenet_linux_x86_64.dll
 
+      - name: Install SteamCMD
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/steamcmd"
+          curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C "$RUNNER_TEMP/steamcmd"
+
+      - name: Prime SteamCMD app metadata
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -euxo pipefail
+          "$RUNNER_TEMP/steamcmd/steamcmd.sh" +login anonymous +app_info_update 1 +app_info_print 4020 +quit 2>&1 | tee "$RUNNER_TEMP/gmod-appinfo.log"
+          grep -Eiq '"4020"|Garry.s Mod Dedicated Server|depots' "$RUNNER_TEMP/gmod-appinfo.log"
+
       - name: Install GMod dev branch (Linux x86)
         if: ${{ github.event_name == 'push' || inputs.runtime_test }}
         run: |
