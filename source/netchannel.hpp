@@ -16,5 +16,7 @@ namespace NetChannel
 
 	void Initialize( GarrysMod::Lua::ILuaBase *LUA );
 
+	void RegisterGlobal( GarrysMod::Lua::ILuaBase *LUA );
+
 	void Deinitialize( GarrysMod::Lua::ILuaBase *LUA );
 }
