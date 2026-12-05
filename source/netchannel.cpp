@@ -1390,8 +1390,21 @@ namespace NetChannel
 
 
 
+		RegisterGlobal( LUA );
+	}
+
+	void RegisterGlobal( GarrysMod::Lua::ILuaBase *LUA )
+	{
 		LUA->PushCFunction( Constructor );
 		LUA->SetField( GarrysMod::Lua::INDEX_GLOBAL, metaname );
+
+		LUA->GetField( GarrysMod::Lua::INDEX_GLOBAL, metaname );
+		if( !LUA->IsType( -1, GarrysMod::Lua::Type::FUNCTION ) )
+		{
+			LUA->Pop( 1 );
+			LUA->ThrowError( "failed to register global CNetChan constructor" );
+		}
+		LUA->Pop( 1 );
 	}
 
 	void Deinitialize( GarrysMod::Lua::ILuaBase *LUA )
