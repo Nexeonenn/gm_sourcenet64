@@ -38,7 +38,7 @@ jobs:
           set -euxo pipefail
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y build-essential g++-multilib libc6-dev-i386 binutils python3 curl ca-certificates lib32gcc-s1 lib32stdc++6 lib32z1
+          sudo apt-get install -y build-essential g++-multilib libc6-dev-i386 binutils patchelf python3 curl ca-certificates lib32gcc-s1 lib32stdc++6 lib32z1
 
       - name: Fetch garrysmod_common
         run: |
@@ -171,8 +171,37 @@ jobs:
         run: |
           set -euxo pipefail
           install_dir="$(cat "$RUNNER_TEMP/gmod-server-path")"
+          module="projects/linux/gmake/x86/Release/gmsv_sourcenet_linux.dll"
+
+          # The x86 SDK import libraries carry generic SONAMEs (libtier0.so /
+          # libvstdlib.so), while the GMod dedicated server ships *_srv.so.
+          # Rewrite only the DT_NEEDED names to the matching dedicated-server ABI.
+          tier0_srv="$(find "$install_dir" -type f -name libtier0_srv.so -print -quit)"
+          vstdlib_srv="$(find "$install_dir" -type f -name libvstdlib_srv.so -print -quit)"
+          test -n "$tier0_srv" || { echo "::error::libtier0_srv.so not found in installed GMod DS"; exit 1; }
+          test -n "$vstdlib_srv" || { echo "::error::libvstdlib_srv.so not found in installed GMod DS"; exit 1; }
+
+          patchelf --replace-needed libtier0.so libtier0_srv.so "$module"
+          patchelf --replace-needed libvstdlib.so libvstdlib_srv.so "$module"
+
+          {
+            echo "=== DEDICATED SERVER LIBRARIES ==="
+            printf 'tier0: %s\\n' "$tier0_srv"
+            printf 'vstdlib: %s\\n' "$vstdlib_srv"
+            echo
+            echo "=== SERVER LIBRARY SONAMES ==="
+            readelf -d "$tier0_srv" | grep SONAME || true
+            readelf -d "$vstdlib_srv" | grep SONAME || true
+            echo
+            echo "=== PATCHED MODULE NEEDED ==="
+            readelf -d "$module" | grep NEEDED
+            echo
+            echo "=== LOADER RESOLUTION ==="
+            LD_LIBRARY_PATH="$(dirname "$tier0_srv"):$(dirname "$vstdlib_srv")" ldd -r "$module" || true
+          } | tee "$GITHUB_WORKSPACE/diagnostics/module-loader-report.txt"
+
           mkdir -p "$install_dir/garrysmod/lua/bin" "$install_dir/garrysmod/lua/autorun/server"
-          cp projects/linux/gmake/x86/Release/gmsv_sourcenet_linux.dll "$install_dir/garrysmod/lua/bin/"
+          cp "$module" "$install_dir/garrysmod/lua/bin/"
 
           {
             echo "=== MODULE FILE ==="
@@ -222,6 +251,7 @@ jobs:
           install_dir="$(cat "$RUNNER_TEMP/gmod-server-path")"
           cd "$install_dir"
           mkdir -p "$GITHUB_WORKSPACE/diagnostics"
+          export LD_LIBRARY_PATH="$(find "$install_dir" -type f -name libtier0_srv.so -printf '%h\\n' -quit):$(find "$install_dir" -type f -name libvstdlib_srv.so -printf '%h\\n' -quit):${LD_LIBRARY_PATH:-}"
           set +e
           timeout --signal=INT --kill-after=10s 150s ./srcds_run \
             -game garrysmod -console -usercon -insecure \
