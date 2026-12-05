@@ -164,6 +164,9 @@ GMOD_MODULE_OPEN( )
 	Hooks::Initialize( LUA );
 	global::Initialize( LUA );
 
+	// Re-assert the constructor after all other module initializers have run.
+	NetChannel::RegisterGlobal( LUA );
+
 	return 0;
 }
 
