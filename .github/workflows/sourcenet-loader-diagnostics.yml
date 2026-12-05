@@ -197,7 +197,7 @@ jobs:
 
           {
             echo "=== PROVIDERS OF UNRESOLVED LOGGING SYMBOLS ==="
-            for candidate in "$install_dir/srcds_linux" "$install_dir/bin"/*.so "$install_dir/garrysmod/bin"/*.so; do
+            for candidate in "$install_dir/srcds_linux" "$install_dir/bin"/*.so "$install_dir/bin/linux64"/*.so "$install_dir/garrysmod/bin"/*.so "$install_dir/garrysmod/bin/linux64"/*.so; do
               [ -f "$candidate" ] || continue
               if nm -D --defined-only "$candidate" 2>/dev/null | grep -E ' (LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log)(@@[^ ]*)?$' >/dev/null; then
                 echo "provider: $candidate"
@@ -216,7 +216,7 @@ jobs:
           } | tee diagnostics/module-loader-report.txt
 
           mkdir -p "$install_dir/garrysmod/lua/bin" "$install_dir/garrysmod/lua/autorun/server"
-          cp "$module" "$install_dir/garrysmod/lua/bin/"
+          cp "$module" "$install_dir/garrysmod/lua/bin/gmsv_sourcenet_linux64.dll"
           cat > "$install_dir/garrysmod/lua/autorun/server/sourcenet_ci_test.lua" <<'LUA'
           print("[SourceNet CI] AUTORUN_STARTED")
           local ok, result = pcall(require, "sourcenet")
