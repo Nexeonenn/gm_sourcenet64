@@ -211,7 +211,7 @@ jobs:
             readelf -d "$install_dir/garrysmod/lua/bin/gmsv_sourcenet_linux.dll" | grep -E 'NEEDED|RPATH|RUNPATH' || true
             echo
             echo "=== MODULE DEPENDENCIES (RESOLVED FROM SERVER ROOT) ==="
-            LD_LIBRARY_PATH="$install_dir/bin:$install_dir/garrysmod/bin" ldd -r "$install_dir/garrysmod/lua/bin/gmsv_sourcenet_linux.dll" || true
+            LD_LIBRARY_PATH="$(dirname "$tier0_srv"):$(dirname "$vstdlib_srv")" ldd -r "$install_dir/garrysmod/lua/bin/gmsv_sourcenet_linux.dll" || true
           } | tee "$GITHUB_WORKSPACE/diagnostics/module-loader-report.txt"
 
           cat > "$install_dir/garrysmod/lua/autorun/server/sourcenet_ci_test.lua" <<'LUA'
