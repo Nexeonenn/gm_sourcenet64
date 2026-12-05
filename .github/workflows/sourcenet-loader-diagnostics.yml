@@ -170,7 +170,6 @@ jobs:
 
       - name: Boot srcds and execute Lua test
         id: runtime-test
-        continue-on-error: true
         run: |
           set -uo pipefail
           install_dir="$(cat "$RUNNER_TEMP/gmod-server-path")"
