@@ -46,12 +46,30 @@ jobs:
           mkdir -p dependencies
           git clone --depth 1 --branch "$GARRYSMOD_COMMON_BRANCH" "$GARRYSMOD_COMMON_REPOSITORY" dependencies/garrysmod_common
           git -C dependencies/garrysmod_common submodule update --init --recursive
+
+      - name: Remove invalid UTF-8 BOM from MinHook header
+        run: |
+          set -euxo pipefail
           python3 - <<'PY'
           from pathlib import Path
+
           path = Path("dependencies/garrysmod_common/detouring/minhook/src/trampoline.h")
-          if path.exists():
-              data = path.read_bytes()
-              path.write_bytes(data.lstrip(b"\\xef\\xbb\\xbf"))
+          if not path.is_file():
+              raise SystemExit(f"MinHook header not found: {path}")
+
+          data = path.read_bytes()
+          bom = bytes.fromhex("efbbbf")
+          removed = 0
+          while data.startswith(bom):
+              data = data[len(bom):]
+              removed += 1
+
+          if removed:
+              path.write_bytes(data)
+
+          print(f"Removed {removed} UTF-8 BOM marker(s) from {path}")
+          if data.startswith(bom):
+              raise SystemExit("BOM still present")
           PY
 
       - name: Install Premake
@@ -169,7 +187,6 @@ jobs:
           LUA
 
       - name: Boot srcds and execute Lua test
-        id: runtime-test
         run: |
           set -uo pipefail
           install_dir="$(cat "$RUNNER_TEMP/gmod-server-path")"
