@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build-and-inspect:
-    name: Build Linux x86 and inspect loader symbols
+    name: Build, inspect and boot GMod dev server
     runs-on: ubuntu-22.04
     env:
       GARRYSMOD_COMMON_BRANCH: x86-64-support-sourcesdk
@@ -33,12 +33,12 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install x86 build dependencies
+      - name: Install x86 build and server runtime dependencies
         run: |
           set -euxo pipefail
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y build-essential g++-multilib libc6-dev-i386 binutils python3
+          sudo apt-get install -y build-essential g++-multilib libc6-dev-i386 binutils python3 curl ca-certificates lib32gcc-s1 lib32stdc++6 lib32z1
 
       - name: Fetch garrysmod_common
         run: |
@@ -51,7 +51,7 @@ jobs:
           path = Path("dependencies/garrysmod_common/detouring/minhook/src/trampoline.h")
           if path.exists():
               data = path.read_bytes()
-              path.write_bytes(data.lstrip(b"\xef\xbb\xbf"))
+              path.write_bytes(data.lstrip(b"\\xef\\xbb\\xbf"))
           PY
 
       - name: Install Premake
@@ -112,10 +112,93 @@ jobs:
 
           cp "$module" diagnostics/
 
-      - name: Upload diagnostic report and module
+      - name: Install SteamCMD
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/steamcmd"
+          curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C "$RUNNER_TEMP/steamcmd"
+
+      - name: Install Garry's Mod Dedicated Server dev branch
+        run: |
+          set -euxo pipefail
+          install_dir="$RUNNER_TEMP/gmod-dev"
+          mkdir -p "$install_dir"
+          "$RUNNER_TEMP/steamcmd/steamcmd.sh" \
+            +force_install_dir "$install_dir" \
+            +login anonymous \
+            +app_update 4020 -beta dev validate \
+            +quit
+          test -x "$install_dir/srcds_run"
+          echo "$install_dir" > "$RUNNER_TEMP/gmod-server-path"
+
+      - name: Install SourceNet and write Lua runtime test
+        run: |
+          set -euxo pipefail
+          install_dir="$(cat "$RUNNER_TEMP/gmod-server-path")"
+          mkdir -p "$install_dir/garrysmod/lua/bin" "$install_dir/garrysmod/lua/autorun/server"
+          cp projects/linux/gmake/x86/Release/gmsv_sourcenet_linux.dll "$install_dir/garrysmod/lua/bin/"
+
+          cat > "$install_dir/garrysmod/lua/autorun/server/sourcenet_ci_test.lua" <<'LUA'
+          print("[SourceNet CI] AUTORUN_STARTED")
+
+          local ok, result = pcall(require, "sourcenet")
+          print("[SourceNet CI] require_ok=" .. tostring(ok))
+          print("[SourceNet CI] require_result_type=" .. type(result))
+
+          local sn = rawget(_G, "sourcenet")
+          print("[SourceNet CI] sourcenet_type=" .. type(sn))
+          if type(sn) == "table" then
+              print("[SourceNet CI] version=" .. tostring(sn.Version))
+              print("[SourceNet CI] version_num=" .. tostring(sn.VersionNum))
+              print("[SourceNet CI] sourcenet.CNetChan_type=" .. type(sn.CNetChan))
+          end
+
+          print("[SourceNet CI] sourcenet_CNetChan_type=" .. type(rawget(_G, "sourcenet_CNetChan")))
+          print("[SourceNet CI] legacy_CNetChan_type=" .. type(rawget(_G, "CNetChan")))
+
+          local passed = ok
+              and type(sn) == "table"
+              and type(sn.CNetChan) == "function"
+              and type(rawget(_G, "sourcenet_CNetChan")) == "function"
+
+          if passed then
+              print("[SourceNet CI] RESULT=PASS")
+          else
+              print("[SourceNet CI] RESULT=FAIL")
+          end
+          LUA
+
+      - name: Boot srcds and execute Lua test
+        id: runtime-test
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          install_dir="$(cat "$RUNNER_TEMP/gmod-server-path")"
+          cd "$install_dir"
+          mkdir -p "$GITHUB_WORKSPACE/diagnostics"
+          set +e
+          timeout --signal=INT --kill-after=10s 150s ./srcds_run \
+            -game garrysmod -console -usercon -insecure \
+            -ip 127.0.0.1 -port 27025 -maxplayers 2 \
+            +sv_lan 1 +map gm_construct \
+            2>&1 | tee "$GITHUB_WORKSPACE/diagnostics/srcds-dev-runtime.log"
+          server_rc=${PIPESTATUS[0]}
+          set -e
+          echo "srcds_exit_code=$server_rc" | tee "$GITHUB_WORKSPACE/diagnostics/srcds-exit-code.txt"
+
+          if grep -Fq '[SourceNet CI] RESULT=PASS' "$GITHUB_WORKSPACE/diagnostics/srcds-dev-runtime.log"; then
+            echo "runtime_result=PASS" >> "$GITHUB_OUTPUT"
+          else
+            echo "runtime_result=FAIL" >> "$GITHUB_OUTPUT"
+            echo "::error::SourceNet Lua runtime test did not pass"
+            exit 1
+          fi
+
+      - name: Upload diagnostics
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sourcenet-linux-x86-diagnostics
+          name: sourcenet-linux-x86-runtime-diagnostics
           path: diagnostics/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
