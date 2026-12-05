@@ -94,7 +94,11 @@ namespace global
 		LUA->PushNumber( 10117 );
 		LUA->SetField( -2, "VersionNum" );
 
-		LUA->SetField( GarrysMod::Lua::INDEX_GLOBAL, "sourcenet" );
+		// Use the explicit global-table API instead of the pseudo-index.
+		LUA->PushSpecial( GarrysMod::Lua::SPECIAL_GLOB );
+		LUA->Push( -2 );
+		LUA->SetField( -2, "sourcenet" );
+		LUA->Pop( 2 );
 
 		loaded = true;
 	}
