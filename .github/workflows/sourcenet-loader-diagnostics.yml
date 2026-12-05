@@ -174,12 +174,24 @@ jobs:
           mkdir -p "$install_dir/garrysmod/lua/bin" "$install_dir/garrysmod/lua/autorun/server"
           cp projects/linux/gmake/x86/Release/gmsv_sourcenet_linux.dll "$install_dir/garrysmod/lua/bin/"
 
+          {
+            echo "=== MODULE FILE ==="
+            ls -l "$install_dir/garrysmod/lua/bin/gmsv_sourcenet_linux.dll"
+            echo
+            echo "=== MODULE DEPENDENCIES (STATIC) ==="
+            readelf -d "$install_dir/garrysmod/lua/bin/gmsv_sourcenet_linux.dll" | grep -E 'NEEDED|RPATH|RUNPATH' || true
+            echo
+            echo "=== MODULE DEPENDENCIES (RESOLVED FROM SERVER ROOT) ==="
+            LD_LIBRARY_PATH="$install_dir/bin:$install_dir/garrysmod/bin" ldd -r "$install_dir/garrysmod/lua/bin/gmsv_sourcenet_linux.dll" || true
+          } | tee "$GITHUB_WORKSPACE/diagnostics/module-loader-report.txt"
+
           cat > "$install_dir/garrysmod/lua/autorun/server/sourcenet_ci_test.lua" <<'LUA'
           print("[SourceNet CI] AUTORUN_STARTED")
 
           local ok, result = pcall(require, "sourcenet")
           print("[SourceNet CI] require_ok=" .. tostring(ok))
           print("[SourceNet CI] require_result_type=" .. type(result))
+          print("[SourceNet CI] require_result=" .. tostring(result))
 
           local sn = rawget(_G, "sourcenet")
           print("[SourceNet CI] sourcenet_type=" .. type(sn))
