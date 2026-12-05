@@ -50,7 +50,7 @@ jobs:
           path = Path("dependencies/garrysmod_common/detouring/minhook/src/trampoline.h")
           if path.exists():
               data = path.read_bytes()
-              path.write_bytes(data.lstrip(b"\\xef\\xbb\\xbf"))
+              path.write_bytes(data.lstrip(b"\xef\xbb\xbf"))
           PY
 
       - name: Generate Linux makefiles
