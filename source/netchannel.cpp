@@ -1395,16 +1395,19 @@ namespace NetChannel
 
 	void RegisterGlobal( GarrysMod::Lua::ILuaBase *LUA )
 	{
+		// Push the actual global table. This avoids relying on the
+		// INDEX_GLOBAL pseudo-index on newer GMod Lua interfaces.
+		LUA->PushSpecial( GarrysMod::Lua::SPECIAL_GLOB );
 		LUA->PushCFunction( Constructor );
-		LUA->SetField( GarrysMod::Lua::INDEX_GLOBAL, metaname );
+		LUA->SetField( -2, metaname );
 
-		LUA->GetField( GarrysMod::Lua::INDEX_GLOBAL, metaname );
+		LUA->GetField( -1, metaname );
 		if( !LUA->IsType( -1, GarrysMod::Lua::Type::FUNCTION ) )
 		{
-			LUA->Pop( 1 );
+			LUA->Pop( 2 );
 			LUA->ThrowError( "failed to register global CNetChan constructor" );
 		}
-		LUA->Pop( 1 );
+		LUA->Pop( 2 );
 	}
 
 	void Deinitialize( GarrysMod::Lua::ILuaBase *LUA )
