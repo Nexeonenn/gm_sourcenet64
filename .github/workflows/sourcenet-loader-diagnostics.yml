@@ -96,11 +96,31 @@ jobs:
       - name: Inspect both ELF modules
         run: |
           set -euo pipefail
-          x86_module="projects/linux/gmake/x86/Release/gmsv_sourcenet_linux.dll"
-          x64_module="projects/linux/gmake/x86_64/Release/gmsv_sourcenet_linux.dll"
-          test -f "$x86_module"
-          test -f "$x64_module"
           mkdir -p diagnostics
+          x86_module=""
+          x64_module=""
+
+          echo "=== BUILT SOURCENET MODULE CANDIDATES ==="
+          find projects/linux/gmake -type f -name 'gmsv_sourcenet_linux.dll' -print
+
+          while IFS= read -r -d '' candidate; do
+            elf_class="$(readelf -h "$candidate" | awk '/Class:/ { print $2; exit }')"
+            case "$elf_class" in
+              ELF32) x86_module="$candidate" ;;
+              ELF64) x64_module="$candidate" ;;
+              *) echo "::warning::Ignoring non-ELF SourceNet candidate: $candidate ($elf_class)" ;;
+            esac
+          done < <(find projects/linux/gmake -type f -name 'gmsv_sourcenet_linux.dll' -print0)
+
+          if [ -z "$x86_module" ] || [ -z "$x64_module" ]; then
+            echo "::error::Could not locate both ELF32 and ELF64 SourceNet modules"
+            echo "ELF32 module: ${x86_module:-MISSING}"
+            echo "ELF64 module: ${x64_module:-MISSING}"
+            exit 1
+          fi
+
+          echo "Selected ELF32 module: $x86_module"
+          echo "Selected ELF64 module: $x64_module"
 
           for arch in x86 x86_64; do
             if [ "$arch" = x86 ]; then module="$x86_module"; else module="$x64_module"; fi
