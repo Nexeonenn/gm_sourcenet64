@@ -247,6 +247,372 @@ jobs:
           file "$install_dir/srcds_run64" | tee diagnostics/srcds-x86_64-launcher-file.txt
           echo "$install_dir" > "$RUNNER_TEMP/gmod-server-x86_64-path"
 
+      - name: Inspect IServer symbol candidates in both server binaries
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -euo pipefail
+          install_dir="$(cat "$RUNNER_TEMP/gmod-server-x86-path")"
+          for arch in x86 x86_64; do
+            if [ "$arch" = x86 ]; then
+              engine="$install_dir/bin/engine_srv.so"
+              server="$install_dir/garrysmod/bin/server_srv.so"
+            else
+              engine="$install_dir/bin/linux64/engine_srv.so"
+              server="$install_dir/garrysmod/bin/linux64/server_srv.so"
+            fi
+            for candidate in "$engine" "$server"; do
+              [ -f "$candidate" ] || continue
+              {
+                echo "=== $arch: $candidate ==="
+                echo "--- dynamic symbols matching server/IServer/sv ---"
+                nm -D --defined-only "$candidate" 2>/dev/null | c++filt | grep -Ei '(^|[[:space:]])(sv|.*iserver.*|.*server.*)        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -euxo pipefail
+          x86_dir="$(cat "$RUNNER_TEMP/gmod-server-x86-path")"
+          x64_dir="$(cat "$RUNNER_TEMP/gmod-server-x86_64-path")"
+          test "$x86_dir" = "$x64_dir"
+          x86_module="diagnostics/gmsv_sourcenet_linux.dll"
+          x64_module="diagnostics/gmsv_sourcenet_linux_x86_64.dll"
+
+          prepare_module() {
+            local arch="$1" install_dir="$2" module="$3"
+            local tier0_srv vstdlib_srv
+            if [ "$arch" = x86 ]; then
+              tier0_srv="$install_dir/bin/libtier0_srv.so"
+              vstdlib_srv="$install_dir/bin/libvstdlib_srv.so"
+            else
+              tier0_srv="$install_dir/bin/linux64/libtier0_srv.so"
+              vstdlib_srv="$install_dir/bin/linux64/libvstdlib_srv.so"
+            fi
+            [ -f "$tier0_srv" ] || tier0_srv="$install_dir/garrysmod/bin/$( [ "$arch" = x86 ] && echo libtier0_srv.so || echo linux64/libtier0_srv.so )"
+            [ -f "$vstdlib_srv" ] || vstdlib_srv="$install_dir/garrysmod/bin/$( [ "$arch" = x86 ] && echo libvstdlib_srv.so || echo linux64/libvstdlib_srv.so )"
+            test -n "$tier0_srv"
+            test -n "$vstdlib_srv"
+
+            patchelf --replace-needed libtier0.so libtier0_srv.so "$module" || true
+            patchelf --replace-needed libvstdlib.so libvstdlib_srv.so "$module" || true
+
+            {
+              echo "=== $arch MODULE ==="
+              file "$module"
+              readelf -h "$module"
+              echo "=== $arch SERVER LIBRARIES ==="
+              printf 'tier0: %s\nvstdlib: %s\n' "$tier0_srv" "$vstdlib_srv"
+              echo "=== $arch LOADER RESOLUTION ==="
+              LD_LIBRARY_PATH="$(dirname "$tier0_srv"):$(dirname "$vstdlib_srv")" ldd -r "$module" || true
+              echo "=== $arch LOGGING SYMBOL PROVIDERS ==="
+              for candidate in "$install_dir/srcds_linux" "$install_dir/bin"/*.so "$install_dir/bin/linux32"/*.so "$install_dir/bin/linux64"/*.so "$install_dir/garrysmod/bin"/*.so "$install_dir/garrysmod/bin/linux32"/*.so "$install_dir/garrysmod/bin/linux64"/*.so; do
+                [ -f "$candidate" ] || continue
+                if nm -D --defined-only "$candidate" 2>/dev/null | grep -E ' (LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log|_ZNV16CThreadFastMutex4LockE(yj|mj|jj))(@@[^ ]*)?$' >/dev/null; then
+                  echo "provider: $candidate"
+                  nm -D --defined-only "$candidate" 2>/dev/null | grep -E ' (LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log|_ZNV16CThreadFastMutex4LockE(yj|mj|jj))(@@[^ ]*)?$' || true
+                fi
+              done
+            } | tee "diagnostics/module-loader-$arch-report.txt"
+          }
+
+          prepare_module x86 "$x86_dir" "$x86_module"
+          prepare_module x86_64 "$x64_dir" "$x64_module"
+
+          mkdir -p "$x86_dir/garrysmod/lua/bin" "$x86_dir/garrysmod/lua/autorun/server"
+          mkdir -p "$x64_dir/garrysmod/lua/bin" "$x64_dir/garrysmod/lua/autorun/server"
+          cp "$x86_module" "$x86_dir/garrysmod/lua/bin/gmsv_sourcenet_linux.dll"
+          cp "$x64_module" "$x64_dir/garrysmod/lua/bin/gmsv_sourcenet_linux64.dll"
+
+          cat > "$RUNNER_TEMP/sourcenet_ci_test.lua" <<'LUA'
+          print("[SourceNet CI] AUTORUN_STARTED")
+          local ok, result = pcall(require, "sourcenet")
+          print("[SourceNet CI] require_ok=" .. tostring(ok))
+          print("[SourceNet CI] require_result_type=" .. type(result))
+          print("[SourceNet CI] require_result=" .. tostring(result))
+          local sn = rawget(_G, "sourcenet")
+          print("[SourceNet CI] sourcenet_type=" .. type(sn))
+          if type(sn) == "table" then
+              print("[SourceNet CI] version=" .. tostring(sn.Version))
+              print("[SourceNet CI] version_num=" .. tostring(sn.VersionNum))
+              print("[SourceNet CI] sourcenet.CNetChan_type=" .. type(sn.CNetChan))
+          end
+          print("[SourceNet CI] sourcenet_CNetChan_type=" .. type(rawget(_G, "sourcenet_CNetChan")))
+          print("[SourceNet CI] legacy_CNetChan_type=" .. type(rawget(_G, "CNetChan")))
+          local passed = ok and type(sn) == "table"
+              and type(sn.CNetChan) == "function"
+              and type(rawget(_G, "sourcenet_CNetChan")) == "function"
+          print("[SourceNet CI] RESULT=" .. (passed and "PASS" or "FAIL"))
+          LUA
+          cp "$RUNNER_TEMP/sourcenet_ci_test.lua" "$x86_dir/garrysmod/lua/autorun/server/sourcenet_ci_test.lua"
+          cp "$RUNNER_TEMP/sourcenet_ci_test.lua" "$x64_dir/garrysmod/lua/autorun/server/sourcenet_ci_test.lua"
+
+      - name: Boot both server architectures and execute Lua tests
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -uo pipefail
+
+          run_test() {
+            local arch="$1" install_dir="$2" launcher="$3" port="$4"
+            local log="$GITHUB_WORKSPACE/diagnostics/srcds-$arch-runtime.log"
+            local tier0_dir vstdlib_dir server_rc server_pid started=0
+            if [ "$arch" = x86 ]; then
+              tier0_dir="$install_dir/bin"
+            else
+              tier0_dir="$install_dir/bin/linux64"
+            fi
+            if [ ! -f "$tier0_dir/libtier0_srv.so" ]; then
+              if [ "$arch" = x86 ]; then tier0_dir="$install_dir/garrysmod/bin"; else tier0_dir="$install_dir/garrysmod/bin/linux64"; fi
+            fi
+            vstdlib_dir="$tier0_dir"
+
+            echo "=== Starting $arch server via $launcher ==="
+            (
+              cd "$install_dir"
+              export LD_LIBRARY_PATH="$tier0_dir:$vstdlib_dir:${LD_LIBRARY_PATH:-}"
+              setsid "$launcher" -game garrysmod -console -usercon -insecure -ip 127.0.0.1 -port "$port" -maxplayers 2 +sv_lan 1 +map gm_construct > "$log" 2>&1 &
+              server_pid=$!
+              echo "$arch server_pid=$server_pid"
+
+              # AUTORUN_STARTED is emitted after the dedicated server has
+              # reached Lua autorun and the SourceNet smoke test can execute.
+              for ((attempt=0; attempt<90; attempt++)); do
+                if grep -Fq '[SourceNet CI] AUTORUN_STARTED' "$log" 2>/dev/null; then
+                  started=1
+                  break
+                fi
+                if ! kill -0 "$server_pid" 2>/dev/null; then
+                  break
+                fi
+                sleep 1
+              done
+
+              if [ "$started" -eq 1 ]; then
+                echo "$arch server reached Lua autorun; stopping in 10 seconds"
+                sleep 10
+              else
+                echo "::error::$arch server did not reach Lua autorun within 90 seconds"
+              fi
+
+              # srcds_run is a wrapper which may have child processes. It is
+              # launched in its own session so the entire server process group
+              # is stopped, not just the wrapper.
+              kill -INT -- "-$server_pid" 2>/dev/null || true
+              for ((attempt=0; attempt<5; attempt++)); do
+                if ! kill -0 -- "-$server_pid" 2>/dev/null; then
+                  break
+                fi
+                sleep 1
+              done
+              kill -KILL -- "-$server_pid" 2>/dev/null || true
+              wait "$server_pid"
+              server_rc=$?
+            )
+            server_rc=$?
+            cat "$log"
+            echo "$arch srcds_exit_code=$server_rc" | tee "diagnostics/srcds-$arch-exit-code.txt"
+
+            if grep -Fq '[SourceNet CI] RESULT=PASS' "$log"; then
+              echo "$arch runtime_result=PASS" | tee "diagnostics/srcds-$arch-result.txt"
+              return 0
+            fi
+            echo "$arch runtime_result=FAIL" | tee "diagnostics/srcds-$arch-result.txt"
+            return 1
+          }
+
+          x86_dir="$(cat "$RUNNER_TEMP/gmod-server-x86-path")"
+          x64_dir="$(cat "$RUNNER_TEMP/gmod-server-x86_64-path")"
+          x86_result=0
+          x64_result=0
+          run_test x86 "$x86_dir" ./srcds_run 27025 || x86_result=1
+          run_test x86_64 "$x64_dir" ./srcds_run64 27026 || x64_result=1
+
+          if [ "$x86_result" -ne 0 ] || [ "$x64_result" -ne 0 ]; then
+            echo "::error::Runtime test failed (x86=$x86_result, x86_64=$x64_result)"
+            exit 1
+          fi
+
+      - name: Upload build and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcenet-linux-x86-and-x86_64-build-diagnostics
+          path: diagnostics/
+          if-no-files-found: error
+          retention-days: 14
+ || true
+                echo "--- full symbol table matching server/IServer/sv ---"
+                nm --defined-only "$candidate" 2>/dev/null | c++filt | grep -Ei '(^|[[:space:]])(sv|.*iserver.*|.*server.*)        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -euxo pipefail
+          x86_dir="$(cat "$RUNNER_TEMP/gmod-server-x86-path")"
+          x64_dir="$(cat "$RUNNER_TEMP/gmod-server-x86_64-path")"
+          test "$x86_dir" = "$x64_dir"
+          x86_module="diagnostics/gmsv_sourcenet_linux.dll"
+          x64_module="diagnostics/gmsv_sourcenet_linux_x86_64.dll"
+
+          prepare_module() {
+            local arch="$1" install_dir="$2" module="$3"
+            local tier0_srv vstdlib_srv
+            if [ "$arch" = x86 ]; then
+              tier0_srv="$install_dir/bin/libtier0_srv.so"
+              vstdlib_srv="$install_dir/bin/libvstdlib_srv.so"
+            else
+              tier0_srv="$install_dir/bin/linux64/libtier0_srv.so"
+              vstdlib_srv="$install_dir/bin/linux64/libvstdlib_srv.so"
+            fi
+            [ -f "$tier0_srv" ] || tier0_srv="$install_dir/garrysmod/bin/$( [ "$arch" = x86 ] && echo libtier0_srv.so || echo linux64/libtier0_srv.so )"
+            [ -f "$vstdlib_srv" ] || vstdlib_srv="$install_dir/garrysmod/bin/$( [ "$arch" = x86 ] && echo libvstdlib_srv.so || echo linux64/libvstdlib_srv.so )"
+            test -n "$tier0_srv"
+            test -n "$vstdlib_srv"
+
+            patchelf --replace-needed libtier0.so libtier0_srv.so "$module" || true
+            patchelf --replace-needed libvstdlib.so libvstdlib_srv.so "$module" || true
+
+            {
+              echo "=== $arch MODULE ==="
+              file "$module"
+              readelf -h "$module"
+              echo "=== $arch SERVER LIBRARIES ==="
+              printf 'tier0: %s\nvstdlib: %s\n' "$tier0_srv" "$vstdlib_srv"
+              echo "=== $arch LOADER RESOLUTION ==="
+              LD_LIBRARY_PATH="$(dirname "$tier0_srv"):$(dirname "$vstdlib_srv")" ldd -r "$module" || true
+              echo "=== $arch LOGGING SYMBOL PROVIDERS ==="
+              for candidate in "$install_dir/srcds_linux" "$install_dir/bin"/*.so "$install_dir/bin/linux32"/*.so "$install_dir/bin/linux64"/*.so "$install_dir/garrysmod/bin"/*.so "$install_dir/garrysmod/bin/linux32"/*.so "$install_dir/garrysmod/bin/linux64"/*.so; do
+                [ -f "$candidate" ] || continue
+                if nm -D --defined-only "$candidate" 2>/dev/null | grep -E ' (LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log|_ZNV16CThreadFastMutex4LockE(yj|mj|jj))(@@[^ ]*)?$' >/dev/null; then
+                  echo "provider: $candidate"
+                  nm -D --defined-only "$candidate" 2>/dev/null | grep -E ' (LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log|_ZNV16CThreadFastMutex4LockE(yj|mj|jj))(@@[^ ]*)?$' || true
+                fi
+              done
+            } | tee "diagnostics/module-loader-$arch-report.txt"
+          }
+
+          prepare_module x86 "$x86_dir" "$x86_module"
+          prepare_module x86_64 "$x64_dir" "$x64_module"
+
+          mkdir -p "$x86_dir/garrysmod/lua/bin" "$x86_dir/garrysmod/lua/autorun/server"
+          mkdir -p "$x64_dir/garrysmod/lua/bin" "$x64_dir/garrysmod/lua/autorun/server"
+          cp "$x86_module" "$x86_dir/garrysmod/lua/bin/gmsv_sourcenet_linux.dll"
+          cp "$x64_module" "$x64_dir/garrysmod/lua/bin/gmsv_sourcenet_linux64.dll"
+
+          cat > "$RUNNER_TEMP/sourcenet_ci_test.lua" <<'LUA'
+          print("[SourceNet CI] AUTORUN_STARTED")
+          local ok, result = pcall(require, "sourcenet")
+          print("[SourceNet CI] require_ok=" .. tostring(ok))
+          print("[SourceNet CI] require_result_type=" .. type(result))
+          print("[SourceNet CI] require_result=" .. tostring(result))
+          local sn = rawget(_G, "sourcenet")
+          print("[SourceNet CI] sourcenet_type=" .. type(sn))
+          if type(sn) == "table" then
+              print("[SourceNet CI] version=" .. tostring(sn.Version))
+              print("[SourceNet CI] version_num=" .. tostring(sn.VersionNum))
+              print("[SourceNet CI] sourcenet.CNetChan_type=" .. type(sn.CNetChan))
+          end
+          print("[SourceNet CI] sourcenet_CNetChan_type=" .. type(rawget(_G, "sourcenet_CNetChan")))
+          print("[SourceNet CI] legacy_CNetChan_type=" .. type(rawget(_G, "CNetChan")))
+          local passed = ok and type(sn) == "table"
+              and type(sn.CNetChan) == "function"
+              and type(rawget(_G, "sourcenet_CNetChan")) == "function"
+          print("[SourceNet CI] RESULT=" .. (passed and "PASS" or "FAIL"))
+          LUA
+          cp "$RUNNER_TEMP/sourcenet_ci_test.lua" "$x86_dir/garrysmod/lua/autorun/server/sourcenet_ci_test.lua"
+          cp "$RUNNER_TEMP/sourcenet_ci_test.lua" "$x64_dir/garrysmod/lua/autorun/server/sourcenet_ci_test.lua"
+
+      - name: Boot both server architectures and execute Lua tests
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -uo pipefail
+
+          run_test() {
+            local arch="$1" install_dir="$2" launcher="$3" port="$4"
+            local log="$GITHUB_WORKSPACE/diagnostics/srcds-$arch-runtime.log"
+            local tier0_dir vstdlib_dir server_rc server_pid started=0
+            if [ "$arch" = x86 ]; then
+              tier0_dir="$install_dir/bin"
+            else
+              tier0_dir="$install_dir/bin/linux64"
+            fi
+            if [ ! -f "$tier0_dir/libtier0_srv.so" ]; then
+              if [ "$arch" = x86 ]; then tier0_dir="$install_dir/garrysmod/bin"; else tier0_dir="$install_dir/garrysmod/bin/linux64"; fi
+            fi
+            vstdlib_dir="$tier0_dir"
+
+            echo "=== Starting $arch server via $launcher ==="
+            (
+              cd "$install_dir"
+              export LD_LIBRARY_PATH="$tier0_dir:$vstdlib_dir:${LD_LIBRARY_PATH:-}"
+              setsid "$launcher" -game garrysmod -console -usercon -insecure -ip 127.0.0.1 -port "$port" -maxplayers 2 +sv_lan 1 +map gm_construct > "$log" 2>&1 &
+              server_pid=$!
+              echo "$arch server_pid=$server_pid"
+
+              # AUTORUN_STARTED is emitted after the dedicated server has
+              # reached Lua autorun and the SourceNet smoke test can execute.
+              for ((attempt=0; attempt<90; attempt++)); do
+                if grep -Fq '[SourceNet CI] AUTORUN_STARTED' "$log" 2>/dev/null; then
+                  started=1
+                  break
+                fi
+                if ! kill -0 "$server_pid" 2>/dev/null; then
+                  break
+                fi
+                sleep 1
+              done
+
+              if [ "$started" -eq 1 ]; then
+                echo "$arch server reached Lua autorun; stopping in 10 seconds"
+                sleep 10
+              else
+                echo "::error::$arch server did not reach Lua autorun within 90 seconds"
+              fi
+
+              # srcds_run is a wrapper which may have child processes. It is
+              # launched in its own session so the entire server process group
+              # is stopped, not just the wrapper.
+              kill -INT -- "-$server_pid" 2>/dev/null || true
+              for ((attempt=0; attempt<5; attempt++)); do
+                if ! kill -0 -- "-$server_pid" 2>/dev/null; then
+                  break
+                fi
+                sleep 1
+              done
+              kill -KILL -- "-$server_pid" 2>/dev/null || true
+              wait "$server_pid"
+              server_rc=$?
+            )
+            server_rc=$?
+            cat "$log"
+            echo "$arch srcds_exit_code=$server_rc" | tee "diagnostics/srcds-$arch-exit-code.txt"
+
+            if grep -Fq '[SourceNet CI] RESULT=PASS' "$log"; then
+              echo "$arch runtime_result=PASS" | tee "diagnostics/srcds-$arch-result.txt"
+              return 0
+            fi
+            echo "$arch runtime_result=FAIL" | tee "diagnostics/srcds-$arch-result.txt"
+            return 1
+          }
+
+          x86_dir="$(cat "$RUNNER_TEMP/gmod-server-x86-path")"
+          x64_dir="$(cat "$RUNNER_TEMP/gmod-server-x86_64-path")"
+          x86_result=0
+          x64_result=0
+          run_test x86 "$x86_dir" ./srcds_run 27025 || x86_result=1
+          run_test x86_64 "$x64_dir" ./srcds_run64 27026 || x64_result=1
+
+          if [ "$x86_result" -ne 0 ] || [ "$x64_result" -ne 0 ]; then
+            echo "::error::Runtime test failed (x86=$x86_result, x86_64=$x64_result)"
+            exit 1
+          fi
+
+      - name: Upload build and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcenet-linux-x86-and-x86_64-build-diagnostics
+          path: diagnostics/
+          if-no-files-found: error
+          retention-days: 14
+ || true
+                echo
+              } | tee -a diagnostics/iserver-symbol-candidates.txt
+            done
+          done
+
       - name: Install both modules and write Lua runtime tests
         if: ${{ github.event_name == 'push' || inputs.runtime_test }}
         run: |
