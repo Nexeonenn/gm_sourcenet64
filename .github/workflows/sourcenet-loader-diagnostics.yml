@@ -436,19 +436,22 @@ jobs:
             exit 1
           fi
 
-      - name: Preserve server binaries for IServer signature analysis
-        if: ${{ always() && (github.event_name == 'push' || inputs.runtime_test) }}
+      - name: Preserve x86-64 server binaries for IServer analysis
+        if: always()
         run: |
           set -euo pipefail
-          install_dir="$(cat "$RUNNER_TEMP/gmod-server-x86-path")"
-          binary_dir="$RUNNER_TEMP/gmod-server-binaries"
+          install_path_file="$RUNNER_TEMP/gmod-server-x86-path"
+          if [ ! -s "$install_path_file" ]; then
+            echo "GMod runtime install was not created; no server binaries to preserve."
+            exit 0
+          fi
+          install_dir="$(cat "$install_path_file")"
+          binary_dir="$RUNNER_TEMP/gmod-server-binaries-x86_64"
           mkdir -p "$binary_dir"
-          cp "$install_dir/bin/engine_srv.so" "$binary_dir/engine_srv_x86.so"
-          cp "$install_dir/garrysmod/bin/server_srv.so" "$binary_dir/server_srv_x86.so"
           cp "$install_dir/bin/linux64/engine_srv.so" "$binary_dir/engine_srv_x86_64.so"
           cp "$install_dir/garrysmod/bin/linux64/server_srv.so" "$binary_dir/server_srv_x86_64.so"
-          sha256sum "$binary_dir"/*.so | tee diagnostics/server-binaries-sha256.txt
-          tar -C "$binary_dir" -czf diagnostics/gmod-server-binaries.tar.gz .
+          sha256sum "$binary_dir"/*.so | tee diagnostics/server-binaries-x86_64-sha256.txt
+          tar -C "$binary_dir" -czf diagnostics/gmod-server-binaries-x86_64.tar.gz .
 
       - name: Upload build and diagnostics
         if: always()
