@@ -476,17 +476,20 @@ namespace NetMessage
 
 	template<class NetMessage> void Register( GarrysMod::Lua::ILuaBase *LUA )
 	{
+		auto vtable = netmessages_vtables.find( NetMessage::Name );
+		if( vtable == netmessages_vtables.end( ) )
+		{
+			// Some engine builds no longer expose every message vtable through
+			// the functions scanned in PreInitialize. Keep the module usable
+			// and omit only the unavailable message wrapper.
+			return;
+		}
+
 		NetMessage *msg = new( std::nothrow ) NetMessage;
 		if( msg == nullptr )
 			LUA->FormattedError( "failed to create object for '%s'", NetMessage::Name );
 
-		if( netmessages_vtables.find( NetMessage::Name ) == netmessages_vtables.end( ) )
-		{
-			delete msg;
-			LUA->FormattedError( "failed to find vtable for '%s'", NetMessage::Name );
-		}
-
-		BuildVTable( netmessages_vtables[NetMessage::Name], msg->GetVTable( ) );
+		BuildVTable( vtable->second, msg->GetVTable( ) );
 		delete msg;
 
 		LUA->PushCFunction( Constructor<NetMessage> );
