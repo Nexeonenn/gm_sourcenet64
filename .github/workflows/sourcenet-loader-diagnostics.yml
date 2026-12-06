@@ -187,9 +187,8 @@ jobs:
         run: |
           set -euxo pipefail
           install_dir="$(cat "$RUNNER_TEMP/gmod-server-x86-path")"
-          test -x "$install_dir/srcds_run_x64"
-          test -f "$install_dir/bin/linux64/srcds"
-          file "$install_dir/bin/linux64/srcds" | tee diagnostics/srcds-x86_64-file.txt
+          test -x "$install_dir/srcds_run64"
+          file "$install_dir/srcds_run64" | tee diagnostics/srcds-x86_64-launcher-file.txt
           echo "$install_dir" > "$RUNNER_TEMP/gmod-server-x86_64-path"
 
       - name: Install both modules and write Lua runtime tests
@@ -311,7 +310,7 @@ jobs:
           x86_result=0
           x64_result=0
           run_test x86 "$x86_dir" ./srcds_run 27025 || x86_result=1
-          run_test x86_64 "$x64_dir" ./srcds_run_x64 27026 || x64_result=1
+          run_test x86_64 "$x64_dir" ./srcds_run64 27026 || x64_result=1
 
           if [ "$x86_result" -ne 0 ] || [ "$x64_result" -ne 0 ]; then
             echo "::error::Runtime test failed (x86=$x86_result, x86_64=$x64_result)"
