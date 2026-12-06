@@ -311,7 +311,7 @@ jobs:
           run_test() {
             local arch="$1" install_dir="$2" launcher="$3" port="$4"
             local log="$GITHUB_WORKSPACE/diagnostics/srcds-$arch-runtime.log"
-            local tier0_dir vstdlib_dir server_rc
+            local tier0_dir vstdlib_dir server_rc server_pid started=0
             if [ "$arch" = x86 ]; then
               tier0_dir="$install_dir/bin"
             else
@@ -326,9 +326,46 @@ jobs:
             (
               cd "$install_dir"
               export LD_LIBRARY_PATH="$tier0_dir:$vstdlib_dir:${LD_LIBRARY_PATH:-}"
-              timeout --signal=INT --kill-after=10s 150s "$launcher" -game garrysmod -console -usercon -insecure -ip 127.0.0.1 -port "$port" -maxplayers 2 +sv_lan 1 +map gm_construct
-            ) 2>&1 | tee "$log"
-            server_rc=${PIPESTATUS[0]}
+              setsid "$launcher" -game garrysmod -console -usercon -insecure -ip 127.0.0.1 -port "$port" -maxplayers 2 +sv_lan 1 +map gm_construct > "$log" 2>&1 &
+              server_pid=$!
+              echo "$arch server_pid=$server_pid"
+
+              # AUTORUN_STARTED is emitted after the dedicated server has
+              # reached Lua autorun and the SourceNet smoke test can execute.
+              for ((attempt=0; attempt<90; attempt++)); do
+                if grep -Fq '[SourceNet CI] AUTORUN_STARTED' "$log" 2>/dev/null; then
+                  started=1
+                  break
+                fi
+                if ! kill -0 "$server_pid" 2>/dev/null; then
+                  break
+                fi
+                sleep 1
+              done
+
+              if [ "$started" -eq 1 ]; then
+                echo "$arch server reached Lua autorun; stopping in 10 seconds"
+                sleep 10
+              else
+                echo "::error::$arch server did not reach Lua autorun within 90 seconds"
+              fi
+
+              # srcds_run is a wrapper which may have child processes. It is
+              # launched in its own session so the entire server process group
+              # is stopped, not just the wrapper.
+              kill -INT -- "-$server_pid" 2>/dev/null || true
+              for ((attempt=0; attempt<5; attempt++)); do
+                if ! kill -0 -- "-$server_pid" 2>/dev/null; then
+                  break
+                fi
+                sleep 1
+              done
+              kill -KILL -- "-$server_pid" 2>/dev/null || true
+              wait "$server_pid"
+              server_rc=$?
+            )
+            server_rc=$?
+            cat "$log"
             echo "$arch srcds_exit_code=$server_rc" | tee "diagnostics/srcds-$arch-exit-code.txt"
 
             if grep -Fq '[SourceNet CI] RESULT=PASS' "$log"; then
