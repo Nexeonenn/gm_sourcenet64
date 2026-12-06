@@ -62,12 +62,12 @@ jobs:
           path = Path("dependencies/garrysmod_common/helpers/source/ModuleLoader.cpp")
           source = path.read_text()
           needle = '"bin/linux64/lib%s_client.so",'
-          server_paths = (
-              '"bin/linux64/lib%s_srv.so",\\n'
-              '\t\t"bin/linux64/%s_srv.so",\\n'
-              '\t\t"garrysmod/bin/linux64/lib%s_srv.so",\\n'
-              '\t\t"garrysmod/bin/linux64/%s_srv.so",\\n'
-          )
+          server_paths = "\\n".join((
+              '                "bin/linux64/lib%s_srv.so",',
+              '                "bin/linux64/%s_srv.so",',
+              '                "garrysmod/bin/linux64/lib%s_srv.so",',
+              '                "garrysmod/bin/linux64/%s_srv.so",',
+          )) + "\\n"
           if source.count(needle) != 1:
               raise SystemExit(f"Expected exactly one x86-64 client path, found {source.count(needle)}")
           source = source.replace(needle, server_paths + '\t\t' + needle, 1)
