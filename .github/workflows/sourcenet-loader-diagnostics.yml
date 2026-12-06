@@ -436,6 +436,20 @@ jobs:
             exit 1
           fi
 
+      - name: Preserve server binaries for IServer signature analysis
+        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        run: |
+          set -euo pipefail
+          install_dir="$(cat "$RUNNER_TEMP/gmod-server-x86-path")"
+          binary_dir="$RUNNER_TEMP/gmod-server-binaries"
+          mkdir -p "$binary_dir"
+          cp "$install_dir/bin/engine_srv.so" "$binary_dir/engine_srv_x86.so"
+          cp "$install_dir/garrysmod/bin/server_srv.so" "$binary_dir/server_srv_x86.so"
+          cp "$install_dir/bin/linux64/engine_srv.so" "$binary_dir/engine_srv_x86_64.so"
+          cp "$install_dir/garrysmod/bin/linux64/server_srv.so" "$binary_dir/server_srv_x86_64.so"
+          sha256sum "$binary_dir"/*.so | tee diagnostics/server-binaries-sha256.txt
+          tar -C "$binary_dir" -czf diagnostics/gmod-server-binaries.tar.gz .
+
       - name: Upload build and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
