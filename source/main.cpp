@@ -30,6 +30,9 @@
 #include <cdll_int.h>
 #include <iserver.h>
 
+#include <cstdio>
+#include <cstring>
+
 namespace global
 {
 	static bool loaded = false;
@@ -129,7 +132,49 @@ GMOD_MODULE_OPEN( )
 			LUA->ThrowError( "failed to retrieve client engine interface" );
 	}
 
-	global::server = InterfacePointers::Server( );
+	#if defined( __linux__ ) && defined( __x86_64__ )
+	// GMod's Linux x86-64 engine currently exposes VEngineServer021, which
+	// does not provide IVEngineServer::GetIServer(). Dump CreateFakeClient
+	// so we can resolve the internal IServer pointer without a hard-coded
+	// address or a guessed signature.
+	{
+		struct MemberPointerRepresentation
+		{
+			intptr_t pointer;
+			intptr_t adjustment;
+		};
+
+		auto create_fake_client = &IVEngineServer::CreateFakeClient;
+		MemberPointerRepresentation representation = {};
+		static_assert( sizeof( create_fake_client ) == sizeof( representation ),
+			"Unexpected Itanium member-function pointer representation" );
+		std::memcpy( &representation, &create_fake_client, sizeof( representation ) );
+
+		if( representation.pointer > 0 && ( representation.pointer & 1 ) != 0 )
+		{
+			const size_t vtable_index = static_cast<size_t>( ( representation.pointer - 1 ) / sizeof( void * ) );
+			void **vtable = *reinterpret_cast<void ***>( global::engine_server );
+			void *function = vtable[ vtable_index ];
+
+			std::printf( "[SourceNet IServer diag] engine=%p vtable=%p CreateFakeClient slot=%zu function=%p\\n",
+				static_cast<void *>( global::engine_server ), static_cast<void *>( vtable ), vtable_index, function );
+
+			const unsigned char *code = static_cast<const unsigned char *>( function );
+			char bytes[ 3 * 96 + 1 ] = {};
+			for( size_t i = 0; i < 96; ++i )
+				std::snprintf( bytes + i * 3, sizeof( bytes ) - i * 3, "%02X ", code[ i ] );
+
+			std::printf( "[SourceNet IServer diag] CreateFakeClient bytes=%s\\n", bytes );
+		}
+		else
+		{
+			std::printf( "[SourceNet IServer diag] unsupported CreateFakeClient member pointer: %lld\\n",
+				static_cast<long long>( representation.pointer ) );
+		}
+	}
+#endif
+
+global::server = InterfacePointers::Server( );
 	if( global::server == nullptr )
 		LUA->ThrowError( "failed to locate IServer" );
 
