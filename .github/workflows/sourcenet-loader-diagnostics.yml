@@ -61,22 +61,17 @@ jobs:
 
           path = Path("dependencies/garrysmod_common/helpers/source/ModuleLoader.cpp")
           source = path.read_text()
-          old = '''\t\t"bin/linux64/lib%s_client.so",
-\t\t"bin/linux64/%s_client.so",
-\t\t"bin/linux64/lib%s.so",
-\t\t"bin/linux64/%s.so",'''
-          new = '''\t\t// Dedicated-server modules are loaded from these paths on Linux x86-64.
-\t\t"bin/linux64/lib%s_srv.so",
-\t\t"bin/linux64/%s_srv.so",
-\t\t"garrysmod/bin/linux64/lib%s_srv.so",
-\t\t"garrysmod/bin/linux64/%s_srv.so",
-\t\t"bin/linux64/lib%s_client.so",
-\t\t"bin/linux64/%s_client.so",
-\t\t"bin/linux64/lib%s.so",
-\t\t"bin/linux64/%s.so",'''
-          if old not in source:
-              raise SystemExit("Expected x86-64 Linux ModuleLoader search path block was not found")
-          path.write_text(source.replace(old, new, 1))
+          needle = '"bin/linux64/lib%s_client.so",'
+          server_paths = (
+              '"bin/linux64/lib%s_srv.so",\\n'
+              '\t\t"bin/linux64/%s_srv.so",\\n'
+              '\t\t"garrysmod/bin/linux64/lib%s_srv.so",\\n'
+              '\t\t"garrysmod/bin/linux64/%s_srv.so",\\n'
+          )
+          if source.count(needle) != 1:
+              raise SystemExit(f"Expected exactly one x86-64 client path, found {source.count(needle)}")
+          source = source.replace(needle, server_paths + '\t\t' + needle, 1)
+          path.write_text(source)
           print(f"Patched x86-64 server module search paths in {path}")
           PY
 
