@@ -93,18 +93,27 @@ jobs:
           make -C projects/linux/gmake -j"$jobs" config=release_x86
           make -C projects/linux/gmake -j"$jobs" config=release_x86_64
 
-      - name: Trace unresolved SDK logging references to object files
+      - name: Trace unresolved SDK references to object files
         run: |
           set -euo pipefail
           mkdir -p diagnostics
           for arch in x86 x86_64; do
             report="diagnostics/linux-$arch-object-symbols.txt"
+            objects="diagnostics/linux-$arch-object-files.txt"
             : > "$report"
-            echo "=== $arch: objects referencing Source SDK logging symbols ===" | tee -a "$report"
-            find projects/linux/gmake -type f -name '*.o' -print0 |
-              xargs -0 -r nm -A --undefined-only 2>/dev/null |
+            : > "$objects"
+            echo "=== $arch: object files discovered after build ===" | tee -a "$report"
+            find . -type f -name '*.o' -print | sort | tee "$objects" | tee -a "$report"
+            if [ ! -s "$objects" ]; then
+              echo "::error::No object files found; refusing to report an empty symbol scan as success"
+              exit 1
+            fi
+            echo "=== $arch: undefined Source SDK references by object ===" | tee -a "$report"
+            while IFS= read -r object; do
+              nm -A --undefined-only "$object" 2>/dev/null || true
+            done < "$objects" |
               c++filt |
-              awk '/LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log|CThreadFastMutex/ { print; found=1 } END { if (!found) print "No matching undefined references found in object files." }' |
+              awk '/LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log|CThreadFastMutex/ { print; found=1 } END { if (!found) print "No matching undefined references found in discovered object files." }' |
               tee -a "$report"
           done
 
