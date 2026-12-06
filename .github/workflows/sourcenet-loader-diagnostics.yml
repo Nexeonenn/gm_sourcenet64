@@ -437,7 +437,7 @@ jobs:
           fi
 
       - name: Preserve server binaries for IServer signature analysis
-        if: ${{ github.event_name == 'push' || inputs.runtime_test }}
+        if: ${{ always() && (github.event_name == 'push' || inputs.runtime_test) }}
         run: |
           set -euo pipefail
           install_dir="$(cat "$RUNNER_TEMP/gmod-server-x86-path")"
