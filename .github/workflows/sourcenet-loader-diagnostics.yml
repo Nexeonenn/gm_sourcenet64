@@ -97,24 +97,34 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p diagnostics
+          all_objects="diagnostics/all-object-files.txt"
+          find . -type f -name '*.o' -print | sort > "$all_objects"
+          if [ ! -s "$all_objects" ]; then
+            echo "::error::No object files found; refusing to report an empty symbol scan as success"
+            exit 1
+          fi
+
           for arch in x86 x86_64; do
             report="diagnostics/linux-$arch-object-symbols.txt"
             objects="diagnostics/linux-$arch-object-files.txt"
             : > "$report"
             : > "$objects"
-            echo "=== $arch: object files discovered after build ===" | tee -a "$report"
-            find . -type f -name '*.o' -print | sort | tee "$objects" | tee -a "$report"
+            echo "=== $arch: matching object files ===" | tee -a "$report"
+            while IFS= read -r object; do
+              elf_class="$(readelf -h "$object" 2>/dev/null | awk '/Class:/ { print $2; exit }' || true)"
+              if { [ "$arch" = x86 ] && [ "$elf_class" = ELF32 ]; } ||
+                 { [ "$arch" = x86_64 ] && [ "$elf_class" = ELF64 ]; }; then
+                echo "$object" | tee -a "$objects"
+                nm -A --undefined-only "$object" 2>/dev/null || true
+              fi
+            done < "$all_objects" |
+              c++filt |
+              awk '/LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log|CThreadFastMutex/ { print; found=1 } END { if (!found) print "No matching undefined references found in architecture-matched object files." }' |
+              tee -a "$report"
             if [ ! -s "$objects" ]; then
-              echo "::error::No object files found; refusing to report an empty symbol scan as success"
+              echo "::error::No $arch object files found"
               exit 1
             fi
-            echo "=== $arch: undefined Source SDK references by object ===" | tee -a "$report"
-            while IFS= read -r object; do
-              nm -A --undefined-only "$object" 2>/dev/null || true
-            done < "$objects" |
-              c++filt |
-              awk '/LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log|CThreadFastMutex/ { print; found=1 } END { if (!found) print "No matching undefined references found in discovered object files." }' |
-              tee -a "$report"
           done
 
       - name: Inspect both ELF modules
