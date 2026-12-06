@@ -264,9 +264,9 @@ jobs:
               echo "=== $arch LOGGING SYMBOL PROVIDERS ==="
               for candidate in "$install_dir/srcds_linux" "$install_dir/bin"/*.so "$install_dir/bin/linux32"/*.so "$install_dir/bin/linux64"/*.so "$install_dir/garrysmod/bin"/*.so "$install_dir/garrysmod/bin/linux32"/*.so "$install_dir/garrysmod/bin/linux64"/*.so; do
                 [ -f "$candidate" ] || continue
-                if nm -D --defined-only "$candidate" 2>/dev/null | grep -E ' (LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log|_ZNV16CThreadFastMutex4LockEjj)(@@[^ ]*)?$' >/dev/null; then
+                if nm -D --defined-only "$candidate" 2>/dev/null | grep -E ' (LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log|_ZNV16CThreadFastMutex4LockE(yj|mj|jj))(@@[^ ]*)?$' >/dev/null; then
                   echo "provider: $candidate"
-                  nm -D --defined-only "$candidate" 2>/dev/null | grep -E ' (LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log|_ZNV16CThreadFastMutex4LockEjj)(@@[^ ]*)?$' || true
+                  nm -D --defined-only "$candidate" 2>/dev/null | grep -E ' (LOG_GENERAL|LoggingSystem_IsChannelEnabled|LoggingSystem_Log|_ZNV16CThreadFastMutex4LockE(yj|mj|jj))(@@[^ ]*)?$' || true
                 fi
               done
             } | tee "diagnostics/module-loader-$arch-report.txt"
