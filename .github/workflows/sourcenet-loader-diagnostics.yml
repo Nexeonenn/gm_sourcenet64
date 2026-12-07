@@ -467,7 +467,7 @@ jobs:
           if hook and hook.Add then
               hook.Add("InitPostEntity", "SourceNetCI_ChannelTest", function()
                   print("[SourceNet CI] InitPostEntity reached")
-                  timer.Simple(3, run_channel_test)
+                  run_channel_test()
               end)
           else
               print("[SourceNet CI] CHANNEL_RESULT=FAIL (hook library unavailable)")
