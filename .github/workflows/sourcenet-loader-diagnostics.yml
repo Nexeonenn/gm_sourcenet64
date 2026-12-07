@@ -367,6 +367,9 @@ jobs:
 
           cat > "$RUNNER_TEMP/sourcenet_ci_test.lua" <<'LUA'
           print("[SourceNet CI] AUTORUN_STARTED")
+          print("[SourceNet CI] player_type=" .. type(player))
+          print("[SourceNet CI] timer_type=" .. type(timer))
+          print("[SourceNet CI] hook_type=" .. type(hook))
           local ok, result = pcall(require, "sourcenet")
           print("[SourceNet CI] require_ok=" .. tostring(ok))
           print("[SourceNet CI] require_result_type=" .. type(result))
@@ -381,25 +384,25 @@ jobs:
           print("[SourceNet CI] sourcenet_CNetChan_type=" .. type(rawget(_G, "sourcenet_CNetChan")))
           print("[SourceNet CI] legacy_CNetChan_type=" .. type(rawget(_G, "CNetChan")))
 
-          local passed = ok and type(sn) == "table"
+          local loaded = ok and type(sn) == "table"
               and type(sn.CNetChan) == "function"
               and type(rawget(_G, "sourcenet_CNetChan")) == "function"
-          if not passed then
-              print("[SourceNet CI] LOAD_RESULT=FAIL")
-              print("[SourceNet CI] RESULT=FAIL")
-              return
-          end
-          print("[SourceNet CI] LOAD_RESULT=PASS")
-
-          -- A real player channel is required: CNetChan(index) calls the
-          -- engine's GetPlayerNetInfo and must never be tested with a fake pointer.
-          if not player or not isfunction(player.CreateNextBot) then
-              print("[SourceNet CI] CHANNEL_RESULT=SKIP (CreateNextBot unavailable)")
+          print("[SourceNet CI] LOAD_RESULT=" .. (loaded and "PASS" or "FAIL"))
+          if not loaded then
               print("[SourceNet CI] RESULT=FAIL")
               return
           end
 
-          timer.Simple(1, function()
+          local function run_channel_test()
+              print("[SourceNet CI] channel_test_started")
+              print("[SourceNet CI] player_CreateNextBot_type="
+                  .. tostring(player and type(player.CreateNextBot) or "player library missing"))
+              if not player or not isfunction(player.CreateNextBot) then
+                  print("[SourceNet CI] CHANNEL_RESULT=SKIP (CreateNextBot unavailable)")
+                  print("[SourceNet CI] RESULT=FAIL")
+                  return
+              end
+
               local bot_ok, bot = pcall(player.CreateNextBot, "SourceNetCITest")
               print("[SourceNet CI] bot_create_ok=" .. tostring(bot_ok))
               print("[SourceNet CI] bot_type=" .. type(bot))
@@ -409,58 +412,67 @@ jobs:
                   return
               end
 
-              timer.Simple(0.5, function()
-                  local chan_ok, chan = pcall(sn.CNetChan, bot)
-                  print("[SourceNet CI] channel_create_ok=" .. tostring(chan_ok))
-                  print("[SourceNet CI] channel_type=" .. type(chan))
-                  if not chan_ok or chan == nil then
-                      print("[SourceNet CI] CHANNEL_RESULT=FAIL (no engine netchannel)")
-                      print("[SourceNet CI] RESULT=FAIL")
-                      return
-                  end
+              local chan_ok, chan = pcall(sn.CNetChan, bot)
+              print("[SourceNet CI] channel_create_ok=" .. tostring(chan_ok))
+              print("[SourceNet CI] channel_type=" .. type(chan))
+              if not chan_ok or chan == nil then
+                  print("[SourceNet CI] CHANNEL_RESULT=FAIL (no engine netchannel)")
+                  print("[SourceNet CI] RESULT=FAIL")
+                  if IsValid(bot) then bot:Kick("SourceNet CI test failed") end
+                  return
+              end
 
-                  local function check(label, fn)
-                      local call_ok, a, b = pcall(fn)
-                      print("[SourceNet CI] method_" .. label .. "_ok=" .. tostring(call_ok)
-                          .. " result_type=" .. type(a)
-                          .. " result=" .. tostring(a)
-                          .. (b ~= nil and " second=" .. tostring(b) or ""))
-                      return call_ok
-                  end
+              local function check(label, fn)
+                  local call_ok, a, b = pcall(fn)
+                  print("[SourceNet CI] method_" .. label .. "_ok=" .. tostring(call_ok)
+                      .. " result_type=" .. type(a)
+                      .. " result=" .. tostring(a)
+                      .. (b ~= nil and " second=" .. tostring(b) or ""))
+                  return call_ok
+              end
 
-                  local checks = {
-                      check("IsValid", function() return chan:IsValid() end),
-                      check("IsNull", function() return chan:IsNull() end),
-                      check("GetRate", function() return chan:GetRate() end),
-                      check("GetName", function() return chan:GetName() end),
-                      check("GetTime", function() return chan:GetTime() end),
-                      check("GetLatency", function() return chan:GetLatency(FLOW_OUTGOING) end),
-                      check("CanPacket", function() return chan:CanPacket() end),
-                      check("HasPendingReliableData", function() return chan:HasPendingReliableData() end),
-                      check("GetTimeoutSeconds", function() return chan:GetTimeoutSeconds() end),
-                      check("IsLoopback", function() return chan:IsLoopback() end),
-                      check("IsTimingOut", function() return chan:IsTimingOut() end),
-                      check("IsTimedOut", function() return chan:IsTimedOut() end),
-                      check("IsPlayback", function() return chan:IsPlayback() end),
-                      check("IsOverflowed", function() return chan:IsOverflowed() end),
-                      check("GetTimeConnected", function() return chan:GetTimeConnected() end),
-                      check("GetConnectTime", function() return chan:GetConnectTime() end),
-                      check("GetLastReceivedTime", function() return chan:GetLastReceivedTime() end),
-                      check("GetDataRate", function() return chan:GetDataRate() end),
-                      check("GetBufferSize", function() return chan:GetBufferSize() end),
-                      check("GetDropNumber", function() return chan:GetDropNumber() end),
-                      check("GetChallengeNr", function() return chan:GetChallengeNr() end),
-                  }
-                  local methods_passed = true
-                  for _, result in ipairs(checks) do
-                      if not result then methods_passed = false end
-                  end
+              local checks = {
+                  check("IsValid", function() return chan:IsValid() end),
+                  check("IsNull", function() return chan:IsNull() end),
+                  check("GetRate", function() return chan:GetRate() end),
+                  check("GetName", function() return chan:GetName() end),
+                  check("GetTime", function() return chan:GetTime() end),
+                  check("GetLatency", function() return chan:GetLatency(FLOW_OUTGOING) end),
+                  check("CanPacket", function() return chan:CanPacket() end),
+                  check("HasPendingReliableData", function() return chan:HasPendingReliableData() end),
+                  check("GetTimeoutSeconds", function() return chan:GetTimeoutSeconds() end),
+                  check("IsLoopback", function() return chan:IsLoopback() end),
+                  check("IsTimingOut", function() return chan:IsTimingOut() end),
+                  check("IsTimedOut", function() return chan:IsTimedOut() end),
+                  check("IsPlayback", function() return chan:IsPlayback() end),
+                  check("IsOverflowed", function() return chan:IsOverflowed() end),
+                  check("GetTimeConnected", function() return chan:GetTimeConnected() end),
+                  check("GetConnectTime", function() return chan:GetConnectTime() end),
+                  check("GetLastReceivedTime", function() return chan:GetLastReceivedTime() end),
+                  check("GetDataRate", function() return chan:GetDataRate() end),
+                  check("GetBufferSize", function() return chan:GetBufferSize() end),
+                  check("GetDropNumber", function() return chan:GetDropNumber() end),
+                  check("GetChallengeNr", function() return chan:GetChallengeNr() end),
+              }
+              local methods_passed = true
+              for _, result in ipairs(checks) do
+                  if not result then methods_passed = false end
+              end
 
-                  print("[SourceNet CI] CHANNEL_RESULT=" .. (methods_passed and "PASS" or "FAIL"))
-                  print("[SourceNet CI] RESULT=" .. (methods_passed and "PASS" or "FAIL"))
-                  if IsValid(bot) then bot:Kick("SourceNet CI test complete") end
+              print("[SourceNet CI] CHANNEL_RESULT=" .. (methods_passed and "PASS" or "FAIL"))
+              print("[SourceNet CI] RESULT=" .. (methods_passed and "PASS" or "FAIL"))
+              if IsValid(bot) then bot:Kick("SourceNet CI test complete") end
+          end
+
+          if hook and hook.Add then
+              hook.Add("InitPostEntity", "SourceNetCI_ChannelTest", function()
+                  print("[SourceNet CI] InitPostEntity reached")
+                  timer.Simple(3, run_channel_test)
               end)
-          end)
+          else
+              print("[SourceNet CI] CHANNEL_RESULT=FAIL (hook library unavailable)")
+              print("[SourceNet CI] RESULT=FAIL")
+          end
           LUA
           cp "$RUNNER_TEMP/sourcenet_ci_test.lua" "$x86_dir/garrysmod/lua/autorun/server/sourcenet_ci_test.lua"
           cp "$RUNNER_TEMP/sourcenet_ci_test.lua" "$x64_dir/garrysmod/lua/autorun/server/sourcenet_ci_test.lua"
