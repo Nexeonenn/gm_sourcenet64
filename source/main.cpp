@@ -160,6 +160,21 @@ GMOD_MODULE_OPEN( )
 				static_cast<void *>( global::engine_server ), static_cast<void *>( vtable ), vtable_index, function );
 
 			const unsigned char *code = static_cast<const unsigned char *>( function );
+			// The current x86-64 GMod implementation begins with
+			// LEA RDI, [RIP+disp32]. Inspect the referenced object without
+			// calling CreateFakeClient (which would create a fake player).
+			if( code[ 0 ] == 0x48 && code[ 1 ] == 0x8D && code[ 2 ] == 0x3D )
+			{
+				int32_t displacement = 0;
+				std::memcpy( &displacement, code + 3, sizeof( displacement ) );
+				const unsigned char *object = code + 7 + displacement;
+				const uintptr_t *words = reinterpret_cast<const uintptr_t *>( object );
+				std::printf( "[SourceNet IServer diag] CreateFakeClient RIP object=%p", object );
+				for( size_t i = 0; i < 8; ++i )
+					std::printf( " qword[%zu]=%016llx", i, static_cast<unsigned long long>( words[ i ] ) );
+				std::printf( "\\n" );
+			}
+
 			char bytes[ 3 * 96 + 1 ] = {};
 			for( size_t i = 0; i < 96; ++i )
 				std::snprintf( bytes + i * 3, sizeof( bytes ) - i * 3, "%02X ", code[ i ] );
