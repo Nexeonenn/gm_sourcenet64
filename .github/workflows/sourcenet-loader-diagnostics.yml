@@ -493,12 +493,12 @@ jobs:
             exit 0
           fi
           install_dir="$(cat "$install_path_file")"
-          crash_dir="$install_dir/garrysmod/crashes"
+          crash_dir="$install_dir/crashes"
           if [ -d "$crash_dir" ]; then
             cp -a "$crash_dir/." "$report_dir/"
             find "$report_dir" -maxdepth 2 -type f -printf '%p (%s bytes)\\n' | sort | tee diagnostics/crashcapture-x64-files.txt
           else
-            echo "CrashCapture did not create garrysmod/crashes; inspect srcds-x86_64-runtime.log and session startup output." | tee "$report_dir/NOT_AVAILABLE.txt"
+            echo "CrashCapture did not create crashes; inspect srcds-x86_64-runtime.log and session startup output." | tee "$report_dir/NOT_AVAILABLE.txt"
           fi
           if [ -f "$install_dir/garrysmod/addons/plugin_crashcapture.vdf" ]; then
             cp "$install_dir/garrysmod/addons/plugin_crashcapture.vdf" "$report_dir/"
