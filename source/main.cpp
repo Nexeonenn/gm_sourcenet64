@@ -155,11 +155,7 @@ GMOD_MODULE_OPEN( )
 			const size_t vtable_index = static_cast<size_t>( ( representation.pointer - 1 ) / sizeof( void * ) );
 			void **vtable = *reinterpret_cast<void ***>( global::engine_server );
 			void *function = vtable[ vtable_index ];
-
-			std::printf( "[SourceNet IServer diag] engine=%p vtable=%p CreateFakeClient slot=%zu function=%p\\n",
-				static_cast<void *>( global::engine_server ), static_cast<void *>( vtable ), vtable_index, function );
-
-			const unsigned char *code = static_cast<const unsigned char *>( function );
+const unsigned char *code = static_cast<const unsigned char *>( function );
 			// The current x86-64 GMod implementation begins with
 			// LEA RDI, [RIP+disp32]. Inspect the referenced object without
 			// calling CreateFakeClient (which would create a fake player).
@@ -169,37 +165,28 @@ GMOD_MODULE_OPEN( )
 				std::memcpy( &displacement, code + 3, sizeof( displacement ) );
 				unsigned char *object = const_cast<unsigned char *>( code + 7 + displacement );
 				void **server_vtable = *reinterpret_cast<void ***>( object );
-				std::printf( "[SourceNet IServer diag] CreateFakeClient RIP object=%p vtable=%p", object, static_cast<void *>( server_vtable ) );
-				if( server_vtable != nullptr )
+if( server_vtable != nullptr )
 				{
 					const uintptr_t *words = reinterpret_cast<const uintptr_t *>( object );
 					for( size_t i = 0; i < 8; ++i )
-						std::printf( " qword[%zu]=%016llx", i, static_cast<unsigned long long>( words[ i ] ) );
-
-					// The CreateFakeClient implementation passes this object as
+// The CreateFakeClient implementation passes this object as
 					// "this" to the internal server virtual call at vtable + 0x198.
 					// Its vptr and that slot are present in the live engine object,
 					// so this is the native x86-64 IServer instance.
 					if( server_vtable[ 0 ] != nullptr && server_vtable[ 0x198 / sizeof( void * ) ] != nullptr )
 					{
 						global::server = reinterpret_cast<IServer *>( object );
-						std::printf( " [SourceNet IServer diag] resolved native x86-64 IServer=%p", static_cast<void *>( global::server ) );
-					}
+}
 				}
-				std::printf( "\\n" );
-			}
+}
 
 			char bytes[ 3 * 96 + 1 ] = {};
 			for( size_t i = 0; i < 96; ++i )
 				std::snprintf( bytes + i * 3, sizeof( bytes ) - i * 3, "%02X ", code[ i ] );
-
-			std::printf( "[SourceNet IServer diag] CreateFakeClient bytes=%s\\n", bytes );
-		}
+}
 		else
 		{
-			std::printf( "[SourceNet IServer diag] unsupported CreateFakeClient member pointer: %lld\\n",
-				static_cast<long long>( representation.pointer ) );
-		}
+}
 	}
 #endif
 
