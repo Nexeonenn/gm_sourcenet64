@@ -55,6 +55,9 @@ namespace GameTags
 
 		static bool UnHookRecalculateTags( )
 		{
+			if( RecalculateTags_original == nullptr )
+				return false;
+
 			return UnHook( RecalculateTags_original );
 		}
 
@@ -103,8 +106,7 @@ namespace GameTags
 
 	void Deinitialize( GarrysMod::Lua::ILuaBase *LUA )
 	{
-		if( CBaseServerProxy::RecalculateTags_original != nullptr )
-			CBaseServerProxy::UnHookRecalculateTags( );
+		CBaseServerProxy::UnHookRecalculateTags( );
 
 		LUA->PushNil( );
 		LUA->SetField( GarrysMod::Lua::INDEX_GLOBAL, "SetGameTags" );
