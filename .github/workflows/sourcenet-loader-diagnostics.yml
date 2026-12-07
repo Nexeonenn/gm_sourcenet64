@@ -75,6 +75,40 @@ jobs:
           print(f"Patched x86-64 server module search paths in {path}")
           PY
 
+      - name: Patch x86-64 LuaJIT server module lookup
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("dependencies/garrysmod_common/lua_shared/source/LuaShared.cpp")
+          source = path.read_text()
+          old = '''#elif defined SYSTEM_LINUX && defined ARCHITECTURE_X86_64
+
+          \\tvoid *binary = dlopen( "bin/linux64/lua_shared.so", RTLD_LAZY | RTLD_NOLOAD );
+          \\tif( binary == nullptr )
+          \\t\\tbinary = dlopen( "bin/linux64/lua_shared_client.so", RTLD_LAZY | RTLD_NOLOAD );
+          '''
+          new = '''#elif defined SYSTEM_LINUX && defined ARCHITECTURE_X86_64
+
+          \\tvoid *binary = dlopen( "garrysmod/bin/linux64/lua_shared_srv.so", RTLD_LAZY | RTLD_NOLOAD );
+          \\tif( binary == nullptr )
+          \\t\\tbinary = dlopen( "bin/linux64/lua_shared_srv.so", RTLD_LAZY | RTLD_NOLOAD );
+          \\tif( binary == nullptr )
+          \\t\\tbinary = dlopen( "garrysmod/bin/linux64/lua_shared.so", RTLD_LAZY | RTLD_NOLOAD );
+          \\tif( binary == nullptr )
+          \\t\\tbinary = dlopen( "bin/linux64/lua_shared.so", RTLD_LAZY | RTLD_NOLOAD );
+          \\tif( binary == nullptr )
+          \\t\\tbinary = dlopen( "garrysmod/bin/linux64/lua_shared_client.so", RTLD_LAZY | RTLD_NOLOAD );
+          \\tif( binary == nullptr )
+          \\t\\tbinary = dlopen( "bin/linux64/lua_shared_client.so", RTLD_LAZY | RTLD_NOLOAD );
+          '''
+          if source.count(old) != 1:
+              raise SystemExit(f"Expected exactly one x86-64 Lua module lookup block, found {source.count(old)}")
+          path.write_text(source.replace(old, new, 1))
+          print(f"Patched x86-64 LuaJIT server module search paths in {path}")
+          PY
+
       - name: Remove invalid UTF-8 BOM from MinHook header
         run: |
           set -euxo pipefail
