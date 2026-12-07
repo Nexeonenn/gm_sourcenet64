@@ -133,10 +133,9 @@ GMOD_MODULE_OPEN( )
 	}
 
 	#if defined( __linux__ ) && defined( __x86_64__ )
-	// GMod's Linux x86-64 engine currently exposes VEngineServer021, which
-	// does not provide IVEngineServer::GetIServer(). Dump CreateFakeClient
-	// so we can resolve the internal IServer pointer without a hard-coded
-	// address or a guessed signature.
+	// VEngineServer021 does not expose GetIServer() on the Linux x86-64
+	// dedicated server. Resolve the native IServer instance from the
+	// CreateFakeClient implementation without invoking that method.
 	{
 		struct MemberPointerRepresentation
 		{
@@ -155,38 +154,23 @@ GMOD_MODULE_OPEN( )
 			const size_t vtable_index = static_cast<size_t>( ( representation.pointer - 1 ) / sizeof( void * ) );
 			void **vtable = *reinterpret_cast<void ***>( global::engine_server );
 			void *function = vtable[ vtable_index ];
-const unsigned char *code = static_cast<const unsigned char *>( function );
-			// The current x86-64 GMod implementation begins with
-			// LEA RDI, [RIP+disp32]. Inspect the referenced object without
-			// calling CreateFakeClient (which would create a fake player).
-			if( code[ 0 ] == 0x48 && code[ 1 ] == 0x8D && code[ 2 ] == 0x3D )
+			const unsigned char *code = static_cast<const unsigned char *>( function );
+
+			// The current implementation starts with LEA RDI, [RIP+disp32].
+			if( code != nullptr && code[ 0 ] == 0x48 && code[ 1 ] == 0x8D && code[ 2 ] == 0x3D )
 			{
 				int32_t displacement = 0;
 				std::memcpy( &displacement, code + 3, sizeof( displacement ) );
 				unsigned char *object = const_cast<unsigned char *>( code + 7 + displacement );
 				void **server_vtable = *reinterpret_cast<void ***>( object );
-if( server_vtable != nullptr )
-				{
-					const uintptr_t *words = reinterpret_cast<const uintptr_t *>( object );
-					for( size_t i = 0; i < 8; ++i )
-// The CreateFakeClient implementation passes this object as
-					// "this" to the internal server virtual call at vtable + 0x198.
-					// Its vptr and that slot are present in the live engine object,
-					// so this is the native x86-64 IServer instance.
-					if( server_vtable[ 0 ] != nullptr && server_vtable[ 0x198 / sizeof( void * ) ] != nullptr )
-					{
-						global::server = reinterpret_cast<IServer *>( object );
-}
-				}
-}
 
-			char bytes[ 3 * 96 + 1 ] = {};
-			for( size_t i = 0; i < 96; ++i )
-				std::snprintf( bytes + i * 3, sizeof( bytes ) - i * 3, "%02X ", code[ i ] );
-}
-		else
-		{
-}
+				// CreateFakeClient uses this object as the native IServer.
+				if( server_vtable != nullptr &&
+					server_vtable[ 0 ] != nullptr &&
+					server_vtable[ 0x198 / sizeof( void * ) ] != nullptr )
+					global::server = reinterpret_cast<IServer *>( object );
+			}
+		}
 	}
 #endif
 
