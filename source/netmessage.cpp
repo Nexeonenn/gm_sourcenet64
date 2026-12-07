@@ -402,7 +402,16 @@ namespace NetMessage
 		// do not mistake those addresses for a vtable.
 		static const size_t method_slots[] = { 4, 5, 6, 8, 9, 10, 12 };
 
-		if( !IsInMemorySegment( vtable, 13 * sizeof( void * ), PF_R ) )
+		if( !IsInMemorySegment( vtable - 2, 15 * sizeof( void * ), PF_R ) )
+			return false;
+
+		// Validate the Itanium RTTI header as well as the function slots.
+		const void *type_info = vtable[-1];
+		if( !IsInMemorySegment( type_info, 2 * sizeof( void * ), PF_R ) )
+			return false;
+
+		const char *type_name = reinterpret_cast<const char *const *>( type_info )[1];
+		if( !IsInMemorySegment( type_name, 1, PF_R ) )
 			return false;
 
 		for( size_t slot : method_slots )
@@ -410,6 +419,16 @@ namespace NetMessage
 			if( !IsInMemorySegment( vtable[slot], 1, PF_X ) )
 				return false;
 		}
+
+		// GetName() in the current x86-64 engine is a leaf method returning
+		// its message-name literal with LEA RAX,[RIP+disp32]; RET. Reject
+		// unrelated executable vtables whose slot happens to be executable
+		// but returns an integer (which later reaches strlen()).
+		const uint8_t *get_name = reinterpret_cast<const uint8_t *>( vtable[10] );
+		if( !IsInMemorySegment( get_name, 8, PF_X ) ||
+			get_name[0] != 0x48 || get_name[1] != 0x8D || get_name[2] != 0x05 ||
+			get_name[7] != 0xC3 )
+			return false;
 
 		return true;
 	}
