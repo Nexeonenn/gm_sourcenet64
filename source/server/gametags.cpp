@@ -21,7 +21,16 @@ namespace GameTags
 		{
 			RecalculateTags_original = FunctionPointers::CBaseServer_RecalculateTags( );
 			if( RecalculateTags_original == nullptr )
+			{
+#if defined( __linux__ ) && defined( __x86_64__ )
+				// The current Linux x86-64 GMod server does not expose this symbol,
+				// and garrysmod_common has no x86-64 signature for it. GameTags is
+				// optional, so keep the rest of SourceNet loadable on this platform.
+				return;
+#else
 				LUA->ThrowError( "unable to find CBaseServer::RecalculateTags" );
+#endif
+			}
 
 			FunctionPointers::Steam3Server_t Steam3Server = FunctionPointers::Steam3Server( );
 			if( Steam3Server == nullptr )
@@ -51,6 +60,12 @@ namespace GameTags
 
 		LUA_FUNCTION_STATIC_MEMBER( SetGameTags )
 		{
+			if( RecalculateTags_original == nullptr )
+			{
+				LUA->PushBool( false );
+				return 1;
+			}
+
 			if( LUA->IsType( 1, GarrysMod::Lua::Type::STRING ) )
 				gametags_substitute = LUA->GetString( 1 );
 			else
@@ -88,7 +103,8 @@ namespace GameTags
 
 	void Deinitialize( GarrysMod::Lua::ILuaBase *LUA )
 	{
-		CBaseServerProxy::UnHookRecalculateTags( );
+		if( CBaseServerProxy::RecalculateTags_original != nullptr )
+			CBaseServerProxy::UnHookRecalculateTags( );
 
 		LUA->PushNil( );
 		LUA->SetField( GarrysMod::Lua::INDEX_GLOBAL, "SetGameTags" );
