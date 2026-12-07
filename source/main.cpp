@@ -116,12 +116,7 @@ namespace global
 
 }
 
-// The Lua helpers used by this module (GetFEnv/SetFEnv) operate on the
-// lua_State stored inside ILuaBase. The regular Lua callback wrappers call
-// SetState(), but the stock module entry-point wrappers do not. Initialize
-// that state before running module initialization or teardown.
-#undef GMOD_MODULE_OPEN
-#define GMOD_MODULE_OPEN( ) \
+GMOD_MODULE_OPEN( ) \
 	int gmod13_open__Imp( GarrysMod::Lua::ILuaBase *LUA ); \
 	GMOD_DLL_EXPORT int gmod13_open( lua_State *L ) \
 	{ \
