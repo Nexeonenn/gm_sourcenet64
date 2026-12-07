@@ -330,11 +330,7 @@ namespace NetMessage
 			( instruction.flags & F_DISP32 ) != 0 &&
 			instruction.disp.disp32 >= 10000 )
 		{
-			void **candidate = reinterpret_cast<void **>( funcCode + instruction.len + instruction.disp.disp32 );
-			if( !IsValidNetMessageVTable( candidate ) )
-				return false;
-
-			*vtable = candidate;
+			*vtable = reinterpret_cast<void **>( funcCode + instruction.len + instruction.disp.disp32 );
 			return true;
 		}
 
@@ -443,7 +439,11 @@ namespace NetMessage
 			( instruction.flags & F_DISP32 ) != 0 &&
 			instruction.disp.disp32 >= 10000 )
 		{
-			*vtable = reinterpret_cast<void **>( funcCode + instruction.len + instruction.disp.disp32 );
+			void **candidate = reinterpret_cast<void **>( funcCode + instruction.len + instruction.disp.disp32 );
+			if( !IsValidNetMessageVTable( candidate ) )
+				return false;
+
+			*vtable = candidate;
 			return true;
 		}
 
