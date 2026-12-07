@@ -13,6 +13,11 @@
 
 #include <inetmessage.h>
 
+#if defined( SYSTEM_LINUX ) && defined( ARCHITECTURE_X86_64 )
+#include <GarrysMod/FactoryLoader.hpp>
+#include <scanning/symbolfinder.hpp>
+#endif
+
 #include <unordered_map>
 
 #if defined( ARCHITECTURE_X86 )
@@ -47,6 +52,15 @@ inline uint64_t hde_getimm( const hde64s &hs )
 
 #error Unknown architecture!
 
+#endif
+
+#if defined( SYSTEM_LINUX ) && defined( ARCHITECTURE_X86_64 )
+static const void *ResolveLinuxX64EngineFunction( const char *signature, size_t length )
+{
+	static SourceSDK::FactoryLoader engine_loader( "engine" );
+	static SymbolFinder symbol_finder;
+	return symbol_finder.Resolve( engine_loader.GetModule( ), signature, length );
+}
 #endif
 
 namespace NetMessage
@@ -425,6 +439,32 @@ namespace NetMessage
 
 	void PreInitialize( GarrysMod::Lua::ILuaBase *LUA )
 	{
+#if defined( SYSTEM_LINUX ) && defined( ARCHITECTURE_X86_64 )
+		// Linux x86-64 GMod ships a stripped engine_srv.so, so the common
+		// mangled-name lookup cannot find these methods. Resolve each method
+		// independently with a native x86-64 signature. Both signatures were
+		// checked against the engine binary and match exactly once.
+		static const char CBaseClient_ConnectionStartSignature[] =
+			"\x55\x48\x8D\x15\x2A\x2A\x2A\x2A\x48\x89\xE5\x53\x48\x89\xFB"
+			"\x48\x83\xEC\x38\x48\x8B\x07\x48\x8B\x80\xE0\x00\x00\x00"
+			"\x48\x39\xD0\x75\x66\x0F\xB6\x97\xCC\x05\x00\x00";
+		static const char CBaseClientState_ConnectionStartSignature[] =
+			"\x55\x48\x89\xE5\x41\x56\x41\x55\x41\x54\x49\x89\xFC"
+			"\xBF\x30\x00\x00\x00\x53\x48\x89\xF3\x49\x83\xC4\x10"
+			"\xE8\x2A\x2A\x2A\x2A\x48\x89\xDF\x48\x89\xC6";
+
+		const void *CBaseClient_ConnectionStart = ResolveLinuxX64EngineFunction(
+			CBaseClient_ConnectionStartSignature, sizeof( CBaseClient_ConnectionStartSignature ) - 1
+		);
+		if( CBaseClient_ConnectionStart == nullptr )
+			LUA->ThrowError( "failed to locate CBaseClient::ConnectionStart (Linux x86-64)" );
+
+		const void *CBaseClientState_ConnectionStart = ResolveLinuxX64EngineFunction(
+			CBaseClientState_ConnectionStartSignature, sizeof( CBaseClientState_ConnectionStartSignature ) - 1
+		);
+		if( CBaseClientState_ConnectionStart == nullptr )
+			LUA->ThrowError( "failed to locate CBaseClientState::ConnectionStart (Linux x86-64)" );
+#else
 		const void *CBaseClient_ConnectionStart =
 			reinterpret_cast<const void *>( FunctionPointers::CBaseClient_ConnectionStart( ) );
 		if( CBaseClient_ConnectionStart == nullptr )
@@ -434,6 +474,7 @@ namespace NetMessage
 			reinterpret_cast<const void *>( FunctionPointers::CBaseClientState_ConnectionStart( ) );
 		if( CBaseClientState_ConnectionStart == nullptr )
 			LUA->ThrowError( "failed to locate CBaseClientState::ConnectionStart" );
+#endif
 
 		const void *CLC_CmdKeyValues_Constructor =
 			reinterpret_cast<const void *>( FunctionPointers::CLC_CmdKeyValues_Constructor( ) );
@@ -445,10 +486,12 @@ namespace NetMessage
 		if( SVC_CmdKeyValues_Constructor == nullptr )
 			LUA->ThrowError( "failed to locate SVC_CmdKeyValues::SVC_CmdKeyValues" );
 
+#if !defined( SYSTEM_LINUX ) || !defined( ARCHITECTURE_X86_64 )
 		const void *SVC_CreateStringTable_Constructor =
 			reinterpret_cast<const void *>( FunctionPointers::SVC_CreateStringTable_Constructor( ) );
 		if( SVC_CreateStringTable_Constructor == nullptr )
 			LUA->ThrowError( "failed to locate SVC_CreateStringTable::SVC_CreateStringTable" );
+#endif
 
 		ResolveMessagesFromFunctionCode( LUA, CBaseClient_ConnectionStart );
 
@@ -458,7 +501,9 @@ namespace NetMessage
 
 		ResolveMessagesFromFunctionCode( LUA, SVC_CmdKeyValues_Constructor );
 
+#if !defined( SYSTEM_LINUX ) || !defined( ARCHITECTURE_X86_64 )
 		ResolveMessagesFromFunctionCode( LUA, SVC_CreateStringTable_Constructor );
+#endif
 	}
 
 	template<class NetMessage> int Constructor( lua_State *L )
