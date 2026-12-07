@@ -85,25 +85,29 @@ jobs:
           source = path.read_text()
           marker = "#elif defined SYSTEM_LINUX && defined ARCHITECTURE_X86_64"
           start = source.index(marker)
-          end = source.index("\\n#endif", start)
+          end = source.index(chr(10) + "#endif", start)
           old = source[start:end]
-          new = """#elif defined SYSTEM_LINUX && defined ARCHITECTURE_X86_64
-
-          \\tvoid *binary = dlopen( "garrysmod/bin/linux64/lua_shared_srv.so", RTLD_LAZY | RTLD_NOLOAD );
-          \\tif( binary == nullptr )
-          \\t\\tbinary = dlopen( "bin/linux64/lua_shared_srv.so", RTLD_LAZY | RTLD_NOLOAD );
-          \\tif( binary == nullptr )
-          \\t\\tbinary = dlopen( "garrysmod/bin/linux64/lua_shared.so", RTLD_LAZY | RTLD_NOLOAD );
-          \\tif( binary == nullptr )
-          \\t\\tbinary = dlopen( "bin/linux64/lua_shared.so", RTLD_LAZY | RTLD_NOLOAD );
-          \\tif( binary == nullptr )
-          \\t\\tbinary = dlopen( "garrysmod/bin/linux64/lua_shared_client.so", RTLD_LAZY | RTLD_NOLOAD );
-          \\tif( binary == nullptr )
-          \\t\\tbinary = dlopen( "bin/linux64/lua_shared_client.so", RTLD_LAZY | RTLD_NOLOAD );
-          """
+          tab = chr(9)
+          nl = chr(10)
+          lines = [
+              marker,
+              "",
+              tab + 'void *binary = dlopen( "garrysmod/bin/linux64/lua_shared_srv.so", RTLD_LAZY | RTLD_NOLOAD );',
+              tab + "if( binary == nullptr )",
+              tab + tab + 'binary = dlopen( "bin/linux64/lua_shared_srv.so", RTLD_LAZY | RTLD_NOLOAD );',
+              tab + "if( binary == nullptr )",
+              tab + tab + 'binary = dlopen( "garrysmod/bin/linux64/lua_shared.so", RTLD_LAZY | RTLD_NOLOAD );',
+              tab + "if( binary == nullptr )",
+              tab + tab + 'binary = dlopen( "bin/linux64/lua_shared.so", RTLD_LAZY | RTLD_NOLOAD );',
+              tab + "if( binary == nullptr )",
+              tab + tab + 'binary = dlopen( "garrysmod/bin/linux64/lua_shared_client.so", RTLD_LAZY | RTLD_NOLOAD );',
+              tab + "if( binary == nullptr )",
+              tab + tab + 'binary = dlopen( "bin/linux64/lua_shared_client.so", RTLD_LAZY | RTLD_NOLOAD );',
+          ]
+          new = nl.join(lines)
           if "bin/linux64/lua_shared_client.so" not in old or "lua_shared_srv.so" in old:
               raise SystemExit("Unexpected original x86-64 Lua module lookup block")
-          source = source[:start] + new.rstrip() + source[end:]
+          source = source[:start] + new + source[end:]
           path.write_text(source)
           print(f"Patched x86-64 LuaJIT server module search paths in {path}")
           PY
