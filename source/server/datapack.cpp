@@ -13,6 +13,10 @@
 #include <LzmaLib.h>
 #include <Sha256.h>
 
+#if defined( __linux__ ) && defined( __x86_64__ )
+#include <scanning/symbolfinder.hpp>
+#endif
+
 #include <vector>
 #include <array>
 
@@ -28,6 +32,31 @@ namespace DataPack
 		static void Initialize( GarrysMod::Lua::ILuaBase *LUA )
 		{
 			SendFileToClient_original = FunctionPointers::GModDataPack_SendFileToClient( );
+
+#if defined( __linux__ ) && defined( __x86_64__ )
+			// The x86-64 GMod server binary is stripped, so the mangled-name
+			// lookup in garrysmod_common cannot resolve this method. Its native
+			// GModDataPack vtable points to this implementation; resolve it by
+			// the function prologue instead of using an x86 signature.
+			if( SendFileToClient_original == nullptr )
+			{
+				static SymbolFinder symbol_finder;
+				static const char signature[] =
+					"\\x55\\x48\\x89\\xE5\\x41\\x57\\x41\\x56\\x41\\x55\\x41\\x54\\x53"
+					"\\x48\\x81\\xEC\\xD8\\x01\\x00\\x00\\x48\\x83\\x7F\\x08\\x00"
+					"\\x48\\x89\\xB5\\x20\\xFE\\xFF\\xFF\\x0F\\x84"
+					"\\x2A\\x2A\\x2A\\x2A\\x48\\x89\\xFB\\xE8\\x2A\\x2A\\x2A\\x2A"
+					"\\x3D\\xFF\\xFF\\x00\\x00\\x89\\xC6\\x0F\\x84";
+
+				SourceSDK::FactoryLoader server_loader( "server" );
+				uint8_t *address = reinterpret_cast<uint8_t *>( symbol_finder.Resolve(
+					server_loader.GetModule( ), signature, sizeof( signature ) - 1
+				) );
+				if( address != nullptr )
+					SendFileToClient_original = reinterpret_cast<FunctionPointers::GModDataPack_SendFileToClient_t>( address );
+			}
+#endif
+
 			if( SendFileToClient_original == nullptr )
 				LUA->ThrowError( "unable to find GModDataPack::SendFileToClient" );
 		}
