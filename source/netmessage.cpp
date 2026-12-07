@@ -55,11 +55,13 @@ inline uint64_t hde_getimm( const hde64s &hs )
 #endif
 
 #if defined( SYSTEM_LINUX ) && defined( ARCHITECTURE_X86_64 )
-static const void *ResolveLinuxX64EngineFunction( const char *signature, size_t length )
+static const void *ResolveLinuxX64EngineFunction(
+	const char *signature, size_t length, const void *starting_point = nullptr
+)
 {
 	static SourceSDK::FactoryLoader engine_loader( "engine" );
 	static SymbolFinder symbol_finder;
-	return symbol_finder.Resolve( engine_loader.GetModule( ), signature, length );
+	return symbol_finder.Resolve( engine_loader.GetModule( ), signature, length, starting_point );
 }
 #endif
 
@@ -476,6 +478,28 @@ namespace NetMessage
 			LUA->ThrowError( "failed to locate CBaseClientState::ConnectionStart" );
 #endif
 
+#if defined( SYSTEM_LINUX ) && defined( ARCHITECTURE_X86_64 )
+		// These two tiny constructors have identical instruction bodies in the
+		// stripped x86-64 engine. The first occurrence is CLC_CmdKeyValues;
+		// SVC_CmdKeyValues follows it in the same engine text section.
+		static const char CmdKeyValuesConstructorSignature[] =
+			"\x48\x8D\x05\x2A\x2A\x2A\x2A\xC6\x47\x08\x01"
+			"\x48\xC7\x47\x10\x00\x00\x00\x00\x48\x89\x77\x18"
+			"\x48\x89\x07\xC3";
+
+		const void *CLC_CmdKeyValues_Constructor = ResolveLinuxX64EngineFunction(
+			CmdKeyValuesConstructorSignature, sizeof( CmdKeyValuesConstructorSignature ) - 1
+		);
+		if( CLC_CmdKeyValues_Constructor == nullptr )
+			LUA->ThrowError( "failed to locate CLC_CmdKeyValues::CLC_CmdKeyValues (Linux x86-64)" );
+
+		const void *SVC_CmdKeyValues_Constructor = ResolveLinuxX64EngineFunction(
+			CmdKeyValuesConstructorSignature, sizeof( CmdKeyValuesConstructorSignature ) - 1,
+			reinterpret_cast<const uint8_t *>( CLC_CmdKeyValues_Constructor ) + 16
+		);
+		if( SVC_CmdKeyValues_Constructor == nullptr )
+			LUA->ThrowError( "failed to locate SVC_CmdKeyValues::SVC_CmdKeyValues (Linux x86-64)" );
+#else
 		const void *CLC_CmdKeyValues_Constructor =
 			reinterpret_cast<const void *>( FunctionPointers::CLC_CmdKeyValues_Constructor( ) );
 		if( CLC_CmdKeyValues_Constructor == nullptr )
@@ -485,6 +509,7 @@ namespace NetMessage
 			reinterpret_cast<const void *>( FunctionPointers::SVC_CmdKeyValues_Constructor( ) );
 		if( SVC_CmdKeyValues_Constructor == nullptr )
 			LUA->ThrowError( "failed to locate SVC_CmdKeyValues::SVC_CmdKeyValues" );
+#endif
 
 #if !defined( SYSTEM_LINUX ) || !defined( ARCHITECTURE_X86_64 )
 		const void *SVC_CreateStringTable_Constructor =
