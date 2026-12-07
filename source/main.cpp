@@ -167,11 +167,25 @@ GMOD_MODULE_OPEN( )
 			{
 				int32_t displacement = 0;
 				std::memcpy( &displacement, code + 3, sizeof( displacement ) );
-				const unsigned char *object = code + 7 + displacement;
-				const uintptr_t *words = reinterpret_cast<const uintptr_t *>( object );
-				std::printf( "[SourceNet IServer diag] CreateFakeClient RIP object=%p", object );
-				for( size_t i = 0; i < 8; ++i )
-					std::printf( " qword[%zu]=%016llx", i, static_cast<unsigned long long>( words[ i ] ) );
+				unsigned char *object = const_cast<unsigned char *>( code + 7 + displacement );
+				void **server_vtable = *reinterpret_cast<void ***>( object );
+				std::printf( "[SourceNet IServer diag] CreateFakeClient RIP object=%p vtable=%p", object, static_cast<void *>( server_vtable ) );
+				if( server_vtable != nullptr )
+				{
+					const uintptr_t *words = reinterpret_cast<const uintptr_t *>( object );
+					for( size_t i = 0; i < 8; ++i )
+						std::printf( " qword[%zu]=%016llx", i, static_cast<unsigned long long>( words[ i ] ) );
+
+					// The CreateFakeClient implementation passes this object as
+					// "this" to the internal server virtual call at vtable + 0x198.
+					// Its vptr and that slot are present in the live engine object,
+					// so this is the native x86-64 IServer instance.
+					if( server_vtable[ 0 ] != nullptr && server_vtable[ 0x198 / sizeof( void * ) ] != nullptr )
+					{
+						global::server = reinterpret_cast<IServer *>( object );
+						std::printf( " [SourceNet IServer diag] resolved native x86-64 IServer=%p", static_cast<void *>( global::server ) );
+					}
+				}
 				std::printf( "\\n" );
 			}
 
@@ -189,7 +203,8 @@ GMOD_MODULE_OPEN( )
 	}
 #endif
 
-global::server = InterfacePointers::Server( );
+if( global::server == nullptr )
+	global::server = InterfacePointers::Server( );
 	if( global::server == nullptr )
 		LUA->ThrowError( "failed to locate IServer" );
 
