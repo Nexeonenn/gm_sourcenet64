@@ -19,6 +19,7 @@
 #endif
 
 #include <unordered_map>
+#include <unordered_set>
 
 #if defined( SYSTEM_LINUX ) && defined( ARCHITECTURE_X86_64 )
 #include <link.h>
@@ -85,6 +86,10 @@ namespace NetMessage
 
 	static std::unordered_map<std::string, void( *)( GarrysMod::Lua::ILuaBase * )> netmessages_setup;
 	static std::unordered_map<std::string, void **> netmessages_vtables;
+	// Track only messages that SourceNet has exposed to Lua. Do not walk
+	// CNetChan::m_NetMessages during shutdown: the engine may already be
+	// tearing down that CUtlVector while CBaseClient::Disconnect is running.
+	static std::unordered_map<CNetChan *, std::unordered_set<INetMessage *>> netmessages_by_channel;
 
 	static bool IsValid( INetMessage *msg, CNetChan *netchan )
 	{
@@ -131,6 +136,8 @@ namespace NetMessage
 			LUA->Push( -2 );
 			LUA->SetTable( -4 );
 			LUA->Remove( -2 );
+
+			netmessages_by_channel[netchan].insert( msg );
 		}
 	}
 
@@ -156,16 +163,24 @@ namespace NetMessage
 
 	void Destroy( GarrysMod::Lua::ILuaBase *LUA, CNetChan *netchan )
 	{
+		if( netchan == nullptr )
+			return;
+
+		auto it = netmessages_by_channel.find( netchan );
+		if( it == netmessages_by_channel.end( ) )
+			return;
+
 		LUA->GetField( GarrysMod::Lua::INDEX_REGISTRY, table_name );
 
-		for( int32_t k = 0; k < netchan->m_NetMessages.Count( ); ++k )
+		for( INetMessage *msg : it->second )
 		{
-			LUA->PushUserdata( netchan->m_NetMessages[k] );
+			LUA->PushUserdata( msg );
 			LUA->PushNil( );
 			LUA->SetTable( -3 );
 		}
 
 		LUA->Pop( 1 );
+		netmessages_by_channel.erase( it );
 	}
 
 	LUA_FUNCTION_STATIC( gc )
