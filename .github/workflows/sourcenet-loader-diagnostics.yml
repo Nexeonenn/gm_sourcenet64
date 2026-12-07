@@ -380,10 +380,87 @@ jobs:
           end
           print("[SourceNet CI] sourcenet_CNetChan_type=" .. type(rawget(_G, "sourcenet_CNetChan")))
           print("[SourceNet CI] legacy_CNetChan_type=" .. type(rawget(_G, "CNetChan")))
+
           local passed = ok and type(sn) == "table"
               and type(sn.CNetChan) == "function"
               and type(rawget(_G, "sourcenet_CNetChan")) == "function"
-          print("[SourceNet CI] RESULT=" .. (passed and "PASS" or "FAIL"))
+          if not passed then
+              print("[SourceNet CI] LOAD_RESULT=FAIL")
+              print("[SourceNet CI] RESULT=FAIL")
+              return
+          end
+          print("[SourceNet CI] LOAD_RESULT=PASS")
+
+          -- A real player channel is required: CNetChan(index) calls the
+          -- engine's GetPlayerNetInfo and must never be tested with a fake pointer.
+          if not player or not isfunction(player.CreateNextBot) then
+              print("[SourceNet CI] CHANNEL_RESULT=SKIP (CreateNextBot unavailable)")
+              print("[SourceNet CI] RESULT=FAIL")
+              return
+          end
+
+          timer.Simple(1, function()
+              local bot_ok, bot = pcall(player.CreateNextBot, "SourceNetCITest")
+              print("[SourceNet CI] bot_create_ok=" .. tostring(bot_ok))
+              print("[SourceNet CI] bot_type=" .. type(bot))
+              if not bot_ok or not IsValid(bot) then
+                  print("[SourceNet CI] CHANNEL_RESULT=FAIL (could not create test bot)")
+                  print("[SourceNet CI] RESULT=FAIL")
+                  return
+              end
+
+              timer.Simple(0.5, function()
+                  local chan_ok, chan = pcall(sn.CNetChan, bot)
+                  print("[SourceNet CI] channel_create_ok=" .. tostring(chan_ok))
+                  print("[SourceNet CI] channel_type=" .. type(chan))
+                  if not chan_ok or chan == nil then
+                      print("[SourceNet CI] CHANNEL_RESULT=FAIL (no engine netchannel)")
+                      print("[SourceNet CI] RESULT=FAIL")
+                      return
+                  end
+
+                  local function check(label, fn)
+                      local call_ok, a, b = pcall(fn)
+                      print("[SourceNet CI] method_" .. label .. "_ok=" .. tostring(call_ok)
+                          .. " result_type=" .. type(a)
+                          .. " result=" .. tostring(a)
+                          .. (b ~= nil and " second=" .. tostring(b) or ""))
+                      return call_ok
+                  end
+
+                  local checks = {
+                      check("IsValid", function() return chan:IsValid() end),
+                      check("IsNull", function() return chan:IsNull() end),
+                      check("GetRate", function() return chan:GetRate() end),
+                      check("GetName", function() return chan:GetName() end),
+                      check("GetTime", function() return chan:GetTime() end),
+                      check("GetLatency", function() return chan:GetLatency(FLOW_OUTGOING) end),
+                      check("CanPacket", function() return chan:CanPacket() end),
+                      check("HasPendingReliableData", function() return chan:HasPendingReliableData() end),
+                      check("GetTimeoutSeconds", function() return chan:GetTimeoutSeconds() end),
+                      check("IsLoopback", function() return chan:IsLoopback() end),
+                      check("IsTimingOut", function() return chan:IsTimingOut() end),
+                      check("IsTimedOut", function() return chan:IsTimedOut() end),
+                      check("IsPlayback", function() return chan:IsPlayback() end),
+                      check("IsOverflowed", function() return chan:IsOverflowed() end),
+                      check("GetTimeConnected", function() return chan:GetTimeConnected() end),
+                      check("GetConnectTime", function() return chan:GetConnectTime() end),
+                      check("GetLastReceivedTime", function() return chan:GetLastReceivedTime() end),
+                      check("GetDataRate", function() return chan:GetDataRate() end),
+                      check("GetBufferSize", function() return chan:GetBufferSize() end),
+                      check("GetDropNumber", function() return chan:GetDropNumber() end),
+                      check("GetChallengeNr", function() return chan:GetChallengeNr() end),
+                  }
+                  local methods_passed = true
+                  for _, result in ipairs(checks) do
+                      if not result then methods_passed = false end
+                  end
+
+                  print("[SourceNet CI] CHANNEL_RESULT=" .. (methods_passed and "PASS" or "FAIL"))
+                  print("[SourceNet CI] RESULT=" .. (methods_passed and "PASS" or "FAIL"))
+                  if IsValid(bot) then bot:Kick("SourceNet CI test complete") end
+              end)
+          end)
           LUA
           cp "$RUNNER_TEMP/sourcenet_ci_test.lua" "$x86_dir/garrysmod/lua/autorun/server/sourcenet_ci_test.lua"
           cp "$RUNNER_TEMP/sourcenet_ci_test.lua" "$x64_dir/garrysmod/lua/autorun/server/sourcenet_ci_test.lua"
@@ -396,11 +473,16 @@ jobs:
           curl -fL --retry 3 "https://github.com/blueshank-gh/plugin_crashcapture/releases/download/v1.5.9/crashcapture-1.5.9.zip" -o "$archive"
           mkdir -p "$RUNNER_TEMP/crashcapture"
           python3 -m zipfile -e "$archive" "$RUNNER_TEMP/crashcapture"
-          plugin="$RUNNER_TEMP/crashcapture/crashcapture-1.5.9/linux/lua/bin/plugin_crashcapture64_sv.so"
-          test -s "$plugin"
-          readelf -h "$plugin" | tee diagnostics/crashcapture-x64-elf.txt
-          readelf -h "$plugin" | grep -q 'Class:.*ELF64'
-          sha256sum "$plugin" | tee diagnostics/crashcapture-x64-sha256.txt
+          x86_plugin="$(find "$RUNNER_TEMP/crashcapture" -type f -name 'plugin_crashcapture*_sv.so' | grep -v '64' | head -n 1)"
+          x64_plugin="$(find "$RUNNER_TEMP/crashcapture" -type f -name 'plugin_crashcapture64_sv.so' | head -n 1)"
+          test -s "$x86_plugin"
+          test -s "$x64_plugin"
+          readelf -h "$x86_plugin" | tee diagnostics/crashcapture-x86-elf.txt
+          readelf -h "$x64_plugin" | tee diagnostics/crashcapture-x64-elf.txt
+          readelf -h "$x86_plugin" | grep -q 'Class:.*ELF32'
+          readelf -h "$x64_plugin" | grep -q 'Class:.*ELF64'
+          sha256sum "$x86_plugin" | tee diagnostics/crashcapture-x86-sha256.txt
+          sha256sum "$x64_plugin" | tee diagnostics/crashcapture-x64-sha256.txt
 
       - name: Boot both server architectures and execute Lua tests
         if: ${{ github.event_name == 'push' || inputs.runtime_test }}
@@ -421,41 +503,45 @@ jobs:
             fi
             vstdlib_dir="$tier0_dir"
 
-            if [ "$arch" = x86_64 ]; then
-              crashcapture_plugin="$RUNNER_TEMP/crashcapture/crashcapture-1.5.9/linux/lua/bin/plugin_crashcapture64_sv.so"
-              test -s "$crashcapture_plugin"
-              install -d "$install_dir/garrysmod/lua/bin" "$install_dir/garrysmod/addons"
-              install -m 755 "$crashcapture_plugin" "$install_dir/garrysmod/lua/bin/plugin_crashcapture64_sv.so"
-              cat > "$install_dir/garrysmod/addons/plugin_crashcapture.vdf" <<'VDF'
+            if [ "$arch" = x86 ]; then
+              crashcapture_plugin="$(find "$RUNNER_TEMP/crashcapture" -type f -name 'plugin_crashcapture*_sv.so' | grep -v '64' | head -n 1)"
+              crashcapture_name="plugin_crashcapture_sv.so"
+              crashcapture_class="ELF32"
+            else
+              crashcapture_plugin="$(find "$RUNNER_TEMP/crashcapture" -type f -name 'plugin_crashcapture64_sv.so' | head -n 1)"
+              crashcapture_name="plugin_crashcapture64_sv.so"
+              crashcapture_class="ELF64"
+            fi
+            test -s "$crashcapture_plugin"
+            install -d "$install_dir/garrysmod/lua/bin" "$install_dir/garrysmod/addons"
+            install -m 755 "$crashcapture_plugin" "$install_dir/garrysmod/lua/bin/$crashcapture_name"
+            cat > "$install_dir/garrysmod/addons/plugin_crashcapture.vdf" <<VDF
           Plugin
           {
-              file "lua/bin/plugin_crashcapture64_sv.so"
+              file "lua/bin/$crashcapture_name"
           }
           VDF
-              readelf -h "$install_dir/garrysmod/lua/bin/plugin_crashcapture64_sv.so" | grep -q 'Class:.*ELF64'
-              {
-                echo "CrashCapture x64 server plugin installed"
-                cat "$install_dir/garrysmod/addons/plugin_crashcapture.vdf"
-              } | tee diagnostics/crashcapture-x64-install.txt
-            fi
+            readelf -h "$install_dir/garrysmod/lua/bin/$crashcapture_name" | grep -q "Class:.*$crashcapture_class"
+            {
+              echo "CrashCapture $arch server plugin installed ($crashcapture_class)"
+              cat "$install_dir/garrysmod/addons/plugin_crashcapture.vdf"
+            } | tee "diagnostics/crashcapture-$arch-install.txt"
 
             echo "=== Starting $arch server via $launcher ==="
             (
               cd "$install_dir"
               export LD_LIBRARY_PATH="$tier0_dir:$vstdlib_dir:${LD_LIBRARY_PATH:-}"
-              if [ "$arch" = x86_64 ]; then
-                export CRASHCAPTURE_DEBUG=1
-                export CRASHCAPTURE_CONSOLE=1
-                export CRASHCAPTURE_ENGINE_ERROR=1
-                export CRASHCAPTURE_THREADS=1
-                export CRASHCAPTURE_SYMBOLS=1
-                export CRASHCAPTURE_MAX_AGE_DAYS=0
-                export CRASHCAPTURE_HANG_KILL=0
-                export CRASHCAPTURE_PHYS_RESUME=0
-                export CRASHCAPTURE_PHYS_HOOK=0
-                export CRASHCAPTURE_PHYS_RECOVER=0
-                export CRASHCAPTURE_PATCHES=0
-              fi
+              export CRASHCAPTURE_DEBUG=1
+              export CRASHCAPTURE_CONSOLE=1
+              export CRASHCAPTURE_ENGINE_ERROR=1
+              export CRASHCAPTURE_THREADS=1
+              export CRASHCAPTURE_SYMBOLS=1
+              export CRASHCAPTURE_MAX_AGE_DAYS=0
+              export CRASHCAPTURE_HANG_KILL=0
+              export CRASHCAPTURE_PHYS_RESUME=0
+              export CRASHCAPTURE_PHYS_HOOK=0
+              export CRASHCAPTURE_PHYS_RECOVER=0
+              export CRASHCAPTURE_PATCHES=0
               setsid "$launcher" -game garrysmod -console -usercon -insecure -ip 127.0.0.1 -port "$port" -maxplayers 2 +sv_lan 1 +map gm_construct > "$log" 2>&1 &
               server_pid=$!
               echo "$arch server_pid=$server_pid"
@@ -518,28 +604,30 @@ jobs:
             exit 1
           fi
 
-      - name: Preserve CrashCapture x64 reports
+      - name: Preserve CrashCapture reports
         if: always()
         run: |
           set -euo pipefail
-          install_path_file="$RUNNER_TEMP/gmod-server-x86_64-path"
-          report_dir="diagnostics/crashcapture-x64"
-          mkdir -p "$report_dir"
-          if [ ! -s "$install_path_file" ]; then
-            echo "GMod x86-64 runtime install was not created." > "$report_dir/NOT_AVAILABLE.txt"
-            exit 0
-          fi
-          install_dir="$(cat "$install_path_file")"
-          crash_dir="$install_dir/crashes"
-          if [ -d "$crash_dir" ]; then
-            cp -a "$crash_dir/." "$report_dir/"
-            find "$report_dir" -maxdepth 2 -type f -printf '%p (%s bytes)\\n' | sort | tee diagnostics/crashcapture-x64-files.txt
-          else
-            echo "CrashCapture did not create crashes; inspect srcds-x86_64-runtime.log and session startup output." | tee "$report_dir/NOT_AVAILABLE.txt"
-          fi
-          if [ -f "$install_dir/garrysmod/addons/plugin_crashcapture.vdf" ]; then
-            cp "$install_dir/garrysmod/addons/plugin_crashcapture.vdf" "$report_dir/"
-          fi
+          for arch in x86 x86_64; do
+            install_path_file="$RUNNER_TEMP/gmod-server-$arch-path"
+            report_dir="diagnostics/crashcapture-$arch"
+            mkdir -p "$report_dir"
+            if [ ! -s "$install_path_file" ]; then
+              echo "GMod $arch runtime install was not created." > "$report_dir/NOT_AVAILABLE.txt"
+              continue
+            fi
+            install_dir="$(cat "$install_path_file")"
+            crash_dir="$install_dir/crashes"
+            if [ -d "$crash_dir" ]; then
+              cp -a "$crash_dir/." "$report_dir/"
+              find "$report_dir" -maxdepth 2 -type f -printf '%p (%s bytes)\\n' | sort | tee "diagnostics/crashcapture-$arch-files.txt"
+            else
+              echo "CrashCapture did not create crashes; inspect srcds-$arch-runtime.log and startup output." | tee "$report_dir/NOT_AVAILABLE.txt"
+            fi
+            if [ -f "$install_dir/garrysmod/addons/plugin_crashcapture.vdf" ]; then
+              cp "$install_dir/garrysmod/addons/plugin_crashcapture.vdf" "$report_dir/"
+            fi
+          done
 
       - name: Preserve x86-64 server binaries for IServer analysis
         if: always()
