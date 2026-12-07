@@ -83,13 +83,11 @@ jobs:
 
           path = Path("dependencies/garrysmod_common/lua_shared/source/LuaShared.cpp")
           source = path.read_text()
-          old = '''#elif defined SYSTEM_LINUX && defined ARCHITECTURE_X86_64
-
-          \\tvoid *binary = dlopen( "bin/linux64/lua_shared.so", RTLD_LAZY | RTLD_NOLOAD );
-          \\tif( binary == nullptr )
-          \\t\\tbinary = dlopen( "bin/linux64/lua_shared_client.so", RTLD_LAZY | RTLD_NOLOAD );
-          '''
-          new = '''#elif defined SYSTEM_LINUX && defined ARCHITECTURE_X86_64
+          marker = "#elif defined SYSTEM_LINUX && defined ARCHITECTURE_X86_64"
+          start = source.index(marker)
+          end = source.index("\\n#endif", start)
+          old = source[start:end]
+          new = """#elif defined SYSTEM_LINUX && defined ARCHITECTURE_X86_64
 
           \\tvoid *binary = dlopen( "garrysmod/bin/linux64/lua_shared_srv.so", RTLD_LAZY | RTLD_NOLOAD );
           \\tif( binary == nullptr )
@@ -102,10 +100,11 @@ jobs:
           \\t\\tbinary = dlopen( "garrysmod/bin/linux64/lua_shared_client.so", RTLD_LAZY | RTLD_NOLOAD );
           \\tif( binary == nullptr )
           \\t\\tbinary = dlopen( "bin/linux64/lua_shared_client.so", RTLD_LAZY | RTLD_NOLOAD );
-          '''
-          if source.count(old) != 1:
-              raise SystemExit(f"Expected exactly one x86-64 Lua module lookup block, found {source.count(old)}")
-          path.write_text(source.replace(old, new, 1))
+          """
+          if "bin/linux64/lua_shared_client.so" not in old or "lua_shared_srv.so" in old:
+              raise SystemExit("Unexpected original x86-64 Lua module lookup block")
+          source = source[:start] + new.rstrip() + source[end:]
+          path.write_text(source)
           print(f"Patched x86-64 LuaJIT server module search paths in {path}")
           PY
 
