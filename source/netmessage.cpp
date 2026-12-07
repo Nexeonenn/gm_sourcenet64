@@ -20,6 +20,10 @@
 
 #include <unordered_map>
 
+#if defined( SYSTEM_LINUX ) && defined( ARCHITECTURE_X86_64 )
+#include <link.h>
+#endif
+
 #if defined( ARCHITECTURE_X86 )
 
 typedef hde32s hdes;
@@ -326,7 +330,11 @@ namespace NetMessage
 			( instruction.flags & F_DISP32 ) != 0 &&
 			instruction.disp.disp32 >= 10000 )
 		{
-			*vtable = reinterpret_cast<void **>( funcCode + instruction.len + instruction.disp.disp32 );
+			void **candidate = reinterpret_cast<void **>( funcCode + instruction.len + instruction.disp.disp32 );
+			if( !IsValidNetMessageVTable( candidate ) )
+				return false;
+
+			*vtable = candidate;
 			return true;
 		}
 
@@ -346,6 +354,71 @@ namespace NetMessage
 
 #elif defined SYSTEM_LINUX
 
+#if defined ARCHITECTURE_X86_64
+	struct MemorySegmentCheck
+	{
+		uintptr_t address;
+		size_t length;
+		uint32_t required_flags;
+		bool found;
+	};
+
+	static int CheckMemorySegment( dl_phdr_info *info, size_t, void *opaque )
+	{
+		MemorySegmentCheck *check = static_cast<MemorySegmentCheck *>( opaque );
+
+		for( ElfW(Word) i = 0; i < info->dlpi_phnum; ++i )
+		{
+			const ElfW(Phdr) &header = info->dlpi_phdr[i];
+			if( header.p_type != PT_LOAD || ( header.p_flags & check->required_flags ) != check->required_flags )
+				continue;
+
+			const uintptr_t start = static_cast<uintptr_t>( info->dlpi_addr ) + header.p_vaddr;
+			const uintptr_t end = start + header.p_memsz;
+			if( check->address >= start && check->address <= end &&
+				check->length <= end - check->address )
+			{
+				check->found = true;
+				return 1;
+			}
+		}
+
+		return 0;
+	}
+
+	static bool IsInMemorySegment( const void *address, size_t length, uint32_t required_flags )
+	{
+		if( address == nullptr || length == 0 )
+			return false;
+
+		MemorySegmentCheck check = {
+			reinterpret_cast<uintptr_t>( address ), length, required_flags, false
+		};
+		dl_iterate_phdr( CheckMemorySegment, &check );
+		return check.found;
+	}
+
+	static bool IsValidNetMessageVTable( void **vtable )
+	{
+		// Linux INetMessage uses the Itanium ABI vtable layout. BuildVTable
+		// later copies these seven virtual methods (including GetName at slot
+		// 10). A LEA from ConnectionStart can also reference string literals;
+		// do not mistake those addresses for a vtable.
+		static const size_t method_slots[] = { 4, 5, 6, 8, 9, 10, 12 };
+
+		if( !IsInMemorySegment( vtable, 13 * sizeof( void * ), PF_R ) )
+			return false;
+
+		for( size_t slot : method_slots )
+		{
+			if( !IsInMemorySegment( vtable[slot], 1, PF_X ) )
+				return false;
+		}
+
+		return true;
+	}
+#endif
+
 	inline bool IsPossibleVTable( const hdes &instruction, const uintptr_t funcCode, void ***vtable )
 	{
 
@@ -357,7 +430,11 @@ namespace NetMessage
 			instruction.disp.disp32 >= 10000 )
 		{
 			const uintptr_t address = *reinterpret_cast<const uintptr_t *>( funcCode + instruction.len + instruction.disp.disp32 );
-			*vtable = reinterpret_cast<void **>( address + 16 );
+			void **candidate = reinterpret_cast<void **>( address + 16 );
+			if( !IsValidNetMessageVTable( candidate ) )
+				return false;
+
+			*vtable = candidate;
 			return true;
 		}
 
