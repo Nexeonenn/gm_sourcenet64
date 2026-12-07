@@ -10,10 +10,35 @@
 #include <GarrysMod/FunctionPointers.hpp>
 #include <Platform.hpp>
 
+#if defined( SYSTEM_LINUX ) && defined( ARCHITECTURE_X86_64 )
+#include <GarrysMod/FactoryLoader.hpp>
+#include <scanning/symbolfinder.hpp>
+#endif
+
 #include <detouring/classproxy.hpp>
 
 #include <inetmsghandler.h>
 #include <cdll_int.h>
+
+#if defined( SYSTEM_LINUX ) && defined( ARCHITECTURE_X86_64 )
+static FunctionPointers::CNetChan_ProcessMessages_t ResolveLinuxX64CNetChanProcessMessages( )
+{
+	// The Linux x86-64 engine is stripped, so FunctionPointers cannot resolve
+	// CNetChan::ProcessMessages by its mangled symbol. This signature starts
+	// at the function entry and was verified against the engine_srv.so binary.
+	static const char signature[] =
+		"\\x55\\x48\\x89\\xE5\\x41\\x57\\x41\\x56\\x41\\x55\\x49\\x89\\xFD"
+		"\\x41\\x54\\x53\\x48\\x89\\xF3\\x48\\x83\\xEC\\x28"
+		"\\x48\\x8B\\x05\\x2A\\x2A\\x2A\\x2A\\x8B\\x80\\x0C\\x10\\x00\\x00"
+		"\\x85\\xC0\\x89\\x45\\xC0\\x0F\\x85\\x2A\\x2A\\x2A\\x2A";
+
+	static SourceSDK::FactoryLoader engine_loader( "engine" );
+	static SymbolFinder symbol_finder;
+	return reinterpret_cast<FunctionPointers::CNetChan_ProcessMessages_t>(
+		symbol_finder.Resolve( engine_loader.GetModule( ), signature, sizeof( signature ) - 1 )
+	);
+}
+#endif
 
 namespace Hooks
 {
@@ -35,6 +60,10 @@ namespace Hooks
 		static void Initialize( GarrysMod::Lua::ILuaBase *LUA )
 		{
 			ProcessMessages_original = FunctionPointers::CNetChan_ProcessMessages( );
+#if defined( SYSTEM_LINUX ) && defined( ARCHITECTURE_X86_64 )
+			if( ProcessMessages_original == nullptr )
+				ProcessMessages_original = ResolveLinuxX64CNetChanProcessMessages( );
+#endif
 			if( ProcessMessages_original == nullptr )
 				LUA->ThrowError( "failed to locate CNetChan::ProcessMessages" );
 		}
