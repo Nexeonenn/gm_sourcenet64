@@ -116,29 +116,6 @@ namespace global
 
 }
 
-GMOD_MODULE_OPEN( ) \
-	int gmod13_open__Imp( GarrysMod::Lua::ILuaBase *LUA ); \
-	GMOD_DLL_EXPORT int gmod13_open( lua_State *L ) \
-	{ \
-		if( L == nullptr || L->luabase == nullptr ) \
-			return 1; \
-		L->luabase->SetState( L ); \
-		return gmod13_open__Imp( L->luabase ); \
-	} \
-	int gmod13_open__Imp( [[maybe_unused]] GarrysMod::Lua::ILuaBase *LUA )
-
-#undef GMOD_MODULE_CLOSE
-#define GMOD_MODULE_CLOSE( ) \
-	int gmod13_close__Imp( GarrysMod::Lua::ILuaBase *LUA ); \
-	GMOD_DLL_EXPORT int gmod13_close( lua_State *L ) \
-	{ \
-		if( L == nullptr || L->luabase == nullptr ) \
-			return 1; \
-		L->luabase->SetState( L ); \
-		return gmod13_close__Imp( L->luabase ); \
-	} \
-	int gmod13_close__Imp( [[maybe_unused]] GarrysMod::Lua::ILuaBase *LUA )
-
 GMOD_MODULE_OPEN( )
 {
 	global::lua = LUA;
